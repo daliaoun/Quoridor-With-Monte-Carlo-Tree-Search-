@@ -488,6 +488,67 @@ def race_after(s, moves):
     return out
 
 
+NB_FEATURES = 14
+
+@njit(cache=True)
+def move_features(s, moves):
+    """
+    Décrit chaque coup par quelques nombres simples, indépendants de la taille du
+    plateau. Un modèle linéaire sur ces nombres donne la politique apprise.
+    """
+    n = s[6]
+    m = n - 1
+    turn = s[4]
+    dist = np.empty((2, n * n), dtype=np.int16)
+    on_path = np.zeros(n * n * 4, dtype=np.bool_)
+    mark_shortest_path(s, 0, dist[0], on_path)
+    mark_shortest_path(s, 1, dist[1], on_path)
+    me, opp = s[turn], s[1 - turn]
+    mine, his = dist[turn, me], dist[1 - turn, opp]
+    lead = his - mine
+    X = np.zeros((len(moves), NB_FEATURES))
+    for i in range(len(moves)):
+        move = moves[i]
+        f = X[i]
+        if move < n * n:
+            after = dist[turn, move]
+            f[0] = mine - after                       # pas gagnés
+            f[1] = 1.0 if mine - after >= 2 else 0.0  # saut utile
+            f[2] = 1.0 if after == 0 else 0.0         # victoire
+            f[3] = 1.0 if mine - after > 0 and lead >= 0 else 0.0
+            continue
+        add_me, add_opp = 0, 0
+        if wall_cuts(n, move, on_path):
+            set_wall(s, move, 1)
+            add_me = path_length(s, turn) - mine
+            add_opp = path_length(s, 1 - turn) - his
+            set_wall(s, move, 0)
+        k = move - n * n
+        vertical = k >= m * m
+        if vertical:
+            k -= m * m
+        r, c = k // m, k % m
+        f[4] = 1.0                                    # c'est un mur
+        f[5] = add_opp                                # pas ajoutés à l'adversaire
+        f[6] = add_me                                 # pas que je m'ajoute
+        f[7] = 1.0 if add_opp >= 2 else 0.0
+        f[8] = 1.0 if his <= 2 and add_opp > 0 else 0.0   # urgence
+        f[9] = 1.0 / s[2 + turn]                      # il me reste peu de murs
+        # distance entre le centre du mur et chaque pion
+        gap_opp = abs(r + 0.5 - opp // n) + abs(c + 0.5 - opp % n)
+        gap_me = abs(r + 0.5 - me // n) + abs(c + 0.5 - me % n)
+        f[10] = 1.0 / (1.0 + gap_opp)
+        f[11] = 1.0 / (1.0 + gap_me)
+        # le mur prolonge un mur ou touche un bord
+        if vertical:
+            touch = r == 0 or r == m - 1 or s[HEADER + k - m] != 0 or s[HEADER + k + m] != 0
+        else:
+            touch = c == 0 or c == m - 1 or s[HEADER + k - 1] != 0 or s[HEADER + k + 1] != 0
+        f[12] = 1.0 if touch else 0.0
+        f[13] = 1.0 if lead > 0 else 0.0              # mur alors que je mène déjà
+    return X
+
+
 # ---------------------------------------------------------------- affichage
 
 def move_name(move, n):

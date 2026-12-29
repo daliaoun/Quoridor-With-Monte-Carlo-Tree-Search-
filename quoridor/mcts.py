@@ -20,13 +20,15 @@ Convention : les résultats sont toujours stockés du point de vue du joueur 0
 (1 victoire, 0 défaite). Pour le joueur 1, la valeur d'un coup est 1 - moyenne.
 """
 
+import json
 import math
 import time
+from pathlib import Path
 
 import numpy as np
 from numba import njit
 
-from .engine import (adapt, legal_moves, nb_codes, path_length, play, playout,
+from .engine import (adapt, legal_moves, move_features, nb_codes, path_length, play, playout,
                      playout_policy, race_after, winner)
 
 MAX_PLAYED = 2000        # taille du tampon qui retient les coups d'une simulation
@@ -355,6 +357,16 @@ class GRAVE(RAVE):
         return path[0][0] if path else node
 
 
+WEIGHTS_FILE = Path(__file__).with_name("poids.json")
+
+
+def load_weights():
+    """Poids de la politique apprise par quoridor.apprentissage (None si absents)."""
+    if not WEIGHTS_FILE.exists():
+        return None
+    return np.array(json.loads(WEIGHTS_FILE.read_text(encoding="utf-8"))["poids"])
+
+
 class PUCT(UCT):
     """
     La formule d'AlphaZero, sans réseau de neurones. La politique a priori vient
@@ -373,15 +385,34 @@ class PUCT(UCT):
             return distance_value(state), nb_played
         return super().run_playout(state, nb_played)
 
+    def move_scores(self, state, moves):
+        return race_after(state, moves) / self.temperature
+
     def new_node(self, state):
         node = Node(state)
-        gain = race_after(state, node.moves) / self.temperature
-        p = np.exp(gain - gain.max())
+        score = self.move_scores(state, node.moves)
+        p = np.exp(score - score.max())
         node.prior = p / p.sum()
         return node
 
     def select(self, node, path):
         return best_puct(node.W, node.N, node.prior, node.total, node.turn, self.c)
+
+
+class PUCTLearned(PUCT):
+    """
+    PUCT dont la politique a priori est apprise en jouant contre soi-même : un
+    modèle linéaire imite la répartition des visites d'une recherche plus longue.
+    """
+
+    name = "PUCT appris"
+
+    def __init__(self, c=3.0, weights=None, **kw):
+        super().__init__(c=c, **kw)
+        self.weights = load_weights() if weights is None else np.asarray(weights)
+
+    def move_scores(self, state, moves):
+        return move_features(state, moves) @ self.weights
 
 
 class SequentialHalving(UCT):
