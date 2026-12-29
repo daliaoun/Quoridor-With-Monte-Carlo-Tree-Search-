@@ -7,6 +7,7 @@ Les algorithmes de recherche Monte Carlo comparés dans le projet.
     RAVE               UCT + statistiques AMAF (All Moves As First)
     GRAVE              RAVE avec les AMAF d'un ancêtre assez visité
     PUCT               exploration guidée par une politique a priori
+    PUCTLearned        PUCT avec une politique a priori apprise (voir apprentissage.py)
     SequentialHalving  budget réparti par éliminations successives à la racine
     SHUSS              Sequential Halving + score AMAF pour les éliminations
     PPA, PPAF          UCT dont la politique de playout est apprise pendant la recherche
@@ -407,7 +408,7 @@ class PUCTLearned(PUCT):
 
     name = "PUCT appris"
 
-    def __init__(self, c=3.0, weights=None, **kw):
+    def __init__(self, c=5.0, weights=None, **kw):
         super().__init__(c=c, **kw)
         self.weights = load_weights() if weights is None else np.asarray(weights)
 
@@ -608,7 +609,7 @@ class AlphaBeta(Agent):
 
 
 AGENTS = {a.name: a for a in (FlatMC, UCB, UCT, RAVE, GRAVE, PUCT, SequentialHalving,
-                              SHUSS, PPA, PPAF, AlphaBeta, Greedy, RandomAgent)}
+                              SHUSS, PPA, PPAF, PUCTLearned, AlphaBeta, Greedy, RandomAgent)}
 
 
 def principal_variation(agent, state, length=6):

@@ -112,7 +112,7 @@ tbody tr[data-move]:hover{background:var(--panel)}
 
 <script>
 const $ = id => document.getElementById(id);
-const NAMES = ["PUCT","UCT","GRAVE","RAVE","SHUSS","Seq. Halving","PPA","PPAF","UCB","Flat MC","Alpha-bêta","Glouton","Aléatoire"];
+const NAMES = ["PUCT appris","PUCT","UCT","GRAVE","RAVE","SHUSS","Seq. Halving","PPA","PPAF","UCB","Flat MC","Alpha-bêta","Glouton","Aléatoire"];
 const COLORS = ["Bleu","Rouge"];
 const NS = "http://www.w3.org/2000/svg";
 let mode = "human", moves = [], pos = null, thought = null, busy = false, paused = false, run = 0, armed = null;
@@ -124,7 +124,7 @@ function agentBox(id, title, def){
   <div id="${id}Mc"><label for="${id}Sims">Simulations par coup</label><select id="${id}Sims">${[100,300,1000,3000,10000].map(x=>`<option value="${x}"${x===1000?" selected":""}>${x.toLocaleString("fr")}</option>`).join("")}</select>
   <label for="${id}Guided">Playouts guidés : <span id="${id}Pct">90</span> %</label><input type="range" id="${id}Guided" min="0" max="100" step="5" value="90"></div></div>`;
 }
-$("agents").innerHTML = agentBox("a","IA bleue","UCT") + '<div style="height:16px"></div>' + agentBox("b","IA rouge","PUCT");
+$("agents").innerHTML = agentBox("a","IA bleue","UCT") + '<div style="height:16px"></div>' + agentBox("b","IA rouge","PUCT appris");
 for (const id of ["a","b"]) {
   $(id+"Guided").oninput = e => $(id+"Pct").textContent = e.target.value;
   $(id+"Name").onchange = () => showAgent(id);
