@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from quoridor.engine import (adapt, legal_moves, nb_codes, new_game, play, policy_codes, seed)
-from quoridor.mcts import (AGENTS, GRAVE, RAVE, UCT, update_amaf)
+from quoridor.mcts import AGENTS, GRAVE, PUCT, RAVE, UCT, AlphaBeta, distance_value, update_amaf
 
 SEARCH = [a for n, a in AGENTS.items() if n not in ("Aléatoire",)]
 
@@ -71,6 +71,33 @@ def test_ppa_reinforces_the_winner():
     adapt(s.copy(), policy, False, played, 1, 0, 1.0)
     assert policy[codes[0]] > 0 and (policy[codes[1:]] < 0).all()
     assert abs(policy.sum()) < 1e-9
+
+
+def test_tree_reuse_keeps_only_later_positions():
+    agent, s = PUCT(sims=300, p_path=0.9, reuse=True), new_game(7, 4)
+    play(s, agent.choose(s))
+    play(s, agent.choose(s))                  # l'agent joue les deux camps
+    before = agent.table[s.tobytes()].total
+    agent.choose(s)
+    assert before > 0 and agent.root.total == before + 300
+    assert all(node.ply >= 2 for node in agent.table.values())
+    agent.choose(new_game(5, 2))              # nouvelle partie : arbre neuf
+    assert agent.root.total == 300
+
+
+def test_distance_value_is_symmetric():
+    s = new_game(7, 4)
+    t = s.copy()
+    t[4] = 1
+    assert distance_value(s) > 0.5
+    assert abs(distance_value(s) + distance_value(t) - 1) < 1e-9
+
+
+def test_iterative_alphabeta_matches_fixed_depth_on_a_forced_win():
+    s = new_game(5, 0)
+    s[0], s[1] = 2 * 5 + 0, 1 * 5 + 4          # bleu à deux pas, rouge à trois
+    agent = AlphaBeta(max_nodes=5000)
+    assert agent.choose(s) == AlphaBeta(depth=3).choose(s) == 1 * 5 + 0
 
 
 def test_server():

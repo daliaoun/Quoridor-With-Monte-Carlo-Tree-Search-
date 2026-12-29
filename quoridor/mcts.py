@@ -26,7 +26,7 @@ import time
 import numpy as np
 from numba import njit
 
-from .engine import (adapt, legal_moves, nb_codes, play, playout,
+from .engine import (adapt, legal_moves, nb_codes, path_length, play, playout,
                      playout_policy, race_after, winner)
 
 MAX_PLAYED = 2000        # taille du tampon qui retient les coups d'une simulation
@@ -56,13 +56,15 @@ def best_ucb(W, N, total, turn, c):
 
 
 @njit(cache=True)
-def best_amaf(W, N, moves, WA, NA, turn, total_codes, bias):
+def best_amaf(W, N, moves, WA, NA, total, turn, total_codes, bias, c):
     """
     argmax de  (1 - beta) * Q + beta * AMAF
     avec beta = nA / (nA + n + bias * nA * n).
     beta vaut 1 quand le coup n'a pas été essayé et tend vers 0 avec les visites.
+    Avec c > 0 on ajoute un terme d'exploration, absent de RAVE et GRAVE.
     """
     best, arg = -1.0, 0
+    log_total = math.log(total + 1)
     for i in range(len(N)):
         code = turn * total_codes + moves[i]
         n, na = N[i], NA[code]
@@ -72,7 +74,7 @@ def best_amaf(W, N, moves, WA, NA, turn, total_codes, bias):
             beta = na / (na + n + bias * na * n)
             q = value(W[i], n, turn) if n > 0 else 0.0
             amaf = value(WA[code], na, turn) if na > 0 else 0.0
-            score = (1.0 - beta) * q + beta * amaf
+            score = (1.0 - beta) * q + beta * amaf + c * math.sqrt(log_total / (n + 1))
         if score > best:
             best, arg = score, i
     return arg
@@ -89,6 +91,16 @@ def best_puct(W, N, prior, total, turn, c):
         if score > best:
             best, arg = score, i
     return arg
+
+
+@njit(cache=True)
+def distance_value(s):
+    """
+    Évaluation sans playout : probabilité de victoire du joueur 0 estimée par une
+    sigmoïde de l'avance en nombre de pas (le trait vaut un demi-pas).
+    """
+    lead = path_length(s, 1) - path_length(s, 0) + (0.5 if s[4] == 0 else -0.5)
+    return 1.0 / (1.0 + math.exp(-lead))
 
 
 @njit(cache=True)
@@ -111,6 +123,7 @@ class Node:
     def __init__(self, state):
         self.moves = np.random.permutation(legal_moves(state))
         self.turn = int(state[4])
+        self.ply = int(state[5])
         self.total = 0                             # visites du noeud
         self.W = np.zeros(len(self.moves))         # somme des résultats par coup
         self.N = np.zeros(len(self.moves))         # visites par coup
@@ -124,15 +137,17 @@ class Agent:
 
     name = "Agent"
 
-    def __init__(self, sims=1000, seconds=None, p_path=0.0):
+    def __init__(self, sims=1000, seconds=None, p_path=0.0, reuse=False):
         self.sims = sims              # budget en simulations ...
         self.seconds = seconds        # ... ou en secondes si `seconds` est donné
         self.p_path = p_path          # 0 : playouts aléatoires, > 0 : guidés
+        self.reuse = reuse            # garder l'arbre d'un coup à l'autre
+        self.table = {}
         self.report = {}
 
     def choose(self, state):
         start = time.perf_counter()
-        self.table = {}
+        self.table = self.still_useful(state) if self.reuse else {}
         self.max_depth = 0
         self.history = []
         self.played = np.empty(MAX_PLAYED, dtype=np.int16)
@@ -144,6 +159,15 @@ class Agent:
         self.report = {"sims": done, "time": time.perf_counter() - start,
                        "nodes": len(self.table), "depth": self.max_depth}
         return int(root.moves[i])
+
+    def still_useful(self, state):
+        """
+        Les noeuds de la recherche précédente encore valables. Si la position n'est
+        pas dans l'arbre (nouvelle partie, coup imprévu), on repart de zéro.
+        """
+        if state.tobytes() not in self.table:
+            return {}
+        return {k: node for k, node in self.table.items() if node.ply >= state[5]}
 
     def budget_left(self, done, start):
         if self.seconds is None:
@@ -221,6 +245,7 @@ class UCT(Agent):
 
     name = "UCT"
     use_amaf = False
+    horizon = None            # nombre de coups comptés dans l'AMAF (None : tous)
 
     def __init__(self, c=0.5, **kw):
         super().__init__(**kw)
@@ -239,7 +264,8 @@ class UCT(Agent):
 
     # --- partie commune ---
     def search(self, state, root, start):
-        root.__dict__.update(self.new_node(state).__dict__)
+        known = self.table.get(state.tobytes()) or self.new_node(state)
+        root.__dict__.update(known.__dict__)
         self.table[state.tobytes()] = root
         done = 0
         next_photo = 10
@@ -279,7 +305,8 @@ class UCT(Agent):
             node.N[i] += 1
             node.W[i] += result
             if self.use_amaf:
-                update_amaf(node.WA, node.NA, self.played, depth, end, result)
+                last = end if self.horizon is None else min(end, depth + self.horizon)
+                update_amaf(node.WA, node.NA, self.played, depth, last, result)
 
 
 class RAVE(UCT):
@@ -292,9 +319,10 @@ class RAVE(UCT):
     name = "RAVE"
     use_amaf = True
 
-    def __init__(self, bias=1e-3, **kw):
-        super().__init__(**kw)
+    def __init__(self, bias=1e-3, horizon=None, c=0.0, **kw):
+        super().__init__(c=c, **kw)
         self.bias = bias
+        self.horizon = horizon
 
     def amaf_node(self, node, path):
         return node
@@ -302,7 +330,7 @@ class RAVE(UCT):
     def select(self, node, path):
         ref = self.amaf_node(node, path)
         return best_amaf(node.W, node.N, node.moves, ref.WA, ref.NA,
-                         node.turn, len(ref.NA) // 2, self.bias)
+                         node.total, node.turn, len(ref.NA) // 2, self.bias, self.c)
 
 
 class GRAVE(RAVE):
@@ -335,9 +363,15 @@ class PUCT(UCT):
 
     name = "PUCT"
 
-    def __init__(self, c=3.0, temperature=0.25, **kw):
+    def __init__(self, c=3.0, temperature=0.25, leaf="playout", **kw):
         super().__init__(c=c, **kw)
         self.temperature = temperature
+        self.leaf = leaf              # "playout" ou "distance" (évaluation sans playout)
+
+    def run_playout(self, state, nb_played=0):
+        if self.leaf == "distance" and winner(state) < 0:
+            return distance_value(state), nb_played
+        return super().run_playout(state, nb_played)
 
     def new_node(self, state):
         node = Node(state)
@@ -471,10 +505,13 @@ class Greedy(Agent):
 
 
 @njit(cache=True)
-def negamax(s, depth, alpha, beta):
+def negamax(s, depth, alpha, beta, nodes, max_nodes):
     """Alpha-bêta classique, avec la même heuristique de distance."""
+    nodes[0] += 1
     if winner(s) >= 0:
         return -1000.0 - depth                 # le joueur précédent vient de gagner
+    if nodes[0] > max_nodes:
+        return 0.0                             # budget épuisé : résultat ignoré
     moves = legal_moves(s)
     gains = race_after(s, moves)
     if depth == 1:
@@ -489,7 +526,7 @@ def negamax(s, depth, alpha, beta):
     for i in np.argsort(-gains):
         t = s.copy()
         play(t, moves[i])
-        best = max(best, -negamax(t, depth - 1, -beta, -alpha))
+        best = max(best, -negamax(t, depth - 1, -beta, -alpha, nodes, max_nodes))
         alpha = max(alpha, best)
         if alpha >= beta:
             break
@@ -497,23 +534,45 @@ def negamax(s, depth, alpha, beta):
 
 
 class AlphaBeta(Agent):
-    """Référence hors Monte Carlo : alpha-bêta à profondeur fixe."""
+    """
+    Référence hors Monte Carlo : alpha-bêta. Soit à profondeur fixe, soit en
+    approfondissement itératif avec un budget de positions (`max_nodes`).
+    """
 
     name = "Alpha-bêta"
 
-    def __init__(self, depth=3, **kw):
+    def __init__(self, depth=3, max_nodes=None, **kw):
         super().__init__(**kw)
         self.depth = depth
+        self.max_nodes = max_nodes
 
     def search(self, state, root, start):
-        best, arg = -1e9, 0
-        for i, move in enumerate(root.moves):
-            t = state.copy()
-            play(t, move)
-            score = -negamax(t, self.depth - 1, -1e9, -best)
-            if score > best:
-                best, arg = score, i
-        root.N[arg] = 1
+        limit = self.max_nodes or 10 ** 12
+        order = np.argsort(-race_after(state, root.moves), kind="stable")
+        nodes = np.zeros(1, dtype=np.int64)
+        chosen = order[0]
+        for depth in range(1, 30) if self.max_nodes else [self.depth]:
+            best, scores = -1e9, np.full(len(order), -1e9)
+            for i in order:
+                t = state.copy()
+                play(t, root.moves[i])
+                if winner(t) >= 0:
+                    scores[i] = 1e6
+                elif depth == 1:
+                    scores[i] = race_after(state, root.moves[i:i + 1])[0]
+                else:
+                    scores[i] = -negamax(t, depth - 1, -1e9, -best, nodes, limit)
+                if nodes[0] > limit:
+                    break
+                best = max(best, scores[i])
+            if nodes[0] > limit:               # itération incomplète : on garde la précédente
+                break
+            order = order[np.argsort(-scores[order], kind="stable")]
+            chosen = order[0]
+            self.max_depth = depth
+            if abs(best) >= 900:               # victoire ou défaite prouvée
+                break
+        root.N[chosen] = 1
         return 0
 
 
