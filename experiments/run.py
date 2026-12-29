@@ -20,7 +20,7 @@ import numpy as np
 from quoridor.arena import match
 from quoridor.engine import legal_moves, nb_codes, new_game, play, playout, seed, winner
 from quoridor.mcts import (GRAVE, PPA, PPAF, PUCT, RAVE, SHUSS, UCB, UCT, AlphaBeta,
-                           FlatMC, Greedy, SequentialHalving, update_amaf)
+                           FlatMC, Greedy, PUCTLearned, SequentialHalving, update_amaf)
 
 OUT = Path(__file__).resolve().parent.parent / "resultats"
 SCALE = 1.0
@@ -164,6 +164,69 @@ def amaf(pool):
     return rows
 
 
+def grave(pool):
+    """Pourquoi GRAVE échoue avec des playouts guidés : deux corrections, seules puis ensemble."""
+    rows = []
+    kw, ref = {"sims": SIMS, "p_path": P}, (AlphaBeta, {"depth": 2})
+    for label, cls, extra in (
+            ("GRAVE", GRAVE, {}),
+            ("ref = 10", GRAVE, {"ref": 10}),
+            ("ref = 25", GRAVE, {"ref": 25}),
+            ("ref = 200", GRAVE, {"ref": 200}),
+            ("AMAF des 4 premiers coups", GRAVE, {"horizon": 4}),
+            ("exploration c = 0,2", GRAVE, {"c": 0.2}),
+            ("les deux", GRAVE, {"horizon": 4, "c": 0.2}),
+            ("UCT", UCT, {})):
+        r = match((cls, {**kw, **extra}), ref, games(300), seed0=9000, pool=pool)
+        show(label, r)
+        rows.append({"agent": label, **r})
+    return rows
+
+
+def ablation(pool):
+    """Ce que chaque ingrédient apporte à PUCT, contre alpha-bêta profondeur 3."""
+    rows = []
+    kw, ref = {"sims": SIMS, "p_path": P}, (AlphaBeta, {"depth": 3})
+    for label, cls, extra in (
+            ("Heuristique seule, sans recherche", Greedy, {}),
+            ("PUCT sans a priori", PUCT, {**kw, "temperature": 1e9}),
+            ("PUCT sans playout", PUCT, {**kw, "leaf": "distance"}),
+            ("PUCT", PUCT, kw),
+            ("PUCT + arbre conservé", PUCT, {**kw, "reuse": True}),
+            ("A priori appris, sans recherche", PUCTLearned, {"sims": 1}),
+            ("PUCT appris + arbre conservé", PUCTLearned, {**kw, "reuse": True})):
+        r = match((cls, extra), ref, games(300), seed0=10_000, pool=pool)
+        show(label, r)
+        rows.append({"agent": label, **r})
+    return rows
+
+
+def appris(pool):
+    """La politique apprise contre l'heuristique écrite à la main, à arbre conservé."""
+    rows = []
+    kw = {"p_path": P, "reuse": True}
+    for n, walls in ((5, 3), (7, 4), (9, 10)):
+        for sims in (100, 1000):
+            r = match((PUCTLearned, {**kw, "sims": sims}), (PUCT, {**kw, "sims": sims}),
+                      games(200), n, walls, seed0=11_000, pool=pool)
+            show(f"{n}x{n}, {walls} murs, {sims} sim.", r)
+            rows.append({"n": n, "walls": walls, "sims": sims, **r})
+    return rows
+
+
+def alphabeta(pool):
+    """Contre un alpha-bêta itératif de plus en plus fort (le temps est mesuré)."""
+    rows = []
+    kw = {"sims": SIMS, "p_path": P, "reuse": True}
+    for nodes in (300, 1000, 3000, 10000):
+        for cls in (PUCT, PUCTLearned):
+            r = match((cls, kw), (AlphaBeta, {"max_nodes": nodes}), games(100),
+                      seed0=12_000, pool=pool)
+            show(f"{cls.name} - alpha-bêta {nodes} noeuds ({r['ms_b']:.0f} ms)", r)
+            rows.append({"agent": cls.name, "nodes": nodes, **r})
+    return rows
+
+
 def temps(pool):
     """Même temps de réflexion au lieu du même nombre de simulations."""
     rows = []
@@ -177,8 +240,8 @@ def temps(pool):
     return rows
 
 
-ALL = {f.__name__: f for f in (reglages, playouts, sans_heuristique, amaf, tournoi,
-                               budget, plateaux, temps)}
+ALL = {f.__name__: f for f in (reglages, playouts, sans_heuristique, amaf, grave, tournoi,
+                               budget, plateaux, ablation, appris, alphabeta, temps)}
 
 if __name__ == "__main__":
     args = sys.argv[1:]
