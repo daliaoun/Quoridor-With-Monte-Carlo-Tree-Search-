@@ -1,0 +1,5 @@
+numpy
+numba
+flask
+matplotlib
+pytest
