@@ -2,8 +2,10 @@
 import numpy as np
 import pytest
 
-from quoridor.engine import (adapt, legal_moves, nb_codes, new_game, play, policy_codes, seed)
-from quoridor.mcts import AGENTS, GRAVE, PUCT, RAVE, UCT, AlphaBeta, distance_value, update_amaf
+from quoridor.engine import (adapt, legal_moves, move_features, nb_codes, new_game, path_length,
+                             play, policy_codes, seed)
+from quoridor.mcts import (AGENTS, GRAVE, PUCT, RAVE, UCT, AlphaBeta, distance_value,
+                           update_amaf)
 
 SEARCH = [a for n, a in AGENTS.items() if n not in ("Aléatoire",)]
 
@@ -98,6 +100,35 @@ def test_iterative_alphabeta_matches_fixed_depth_on_a_forced_win():
     s[0], s[1] = 2 * 5 + 0, 1 * 5 + 4          # bleu à deux pas, rouge à trois
     agent = AlphaBeta(max_nodes=5000)
     assert agent.choose(s) == AlphaBeta(depth=3).choose(s) == 1 * 5 + 0
+
+
+def test_learning_gradient_and_fit():
+    from quoridor.apprentissage import fit, loss_and_gradient, self_play
+    data = self_play((1, 100, None))
+    X = np.concatenate([a for a, _ in data])
+    y = np.concatenate([b for _, b in data])
+    start = np.cumsum([0] + [len(b) for _, b in data[:-1]])
+    w = np.random.normal(size=X.shape[1])
+    _, g = loss_and_gradient(w, X, y, start)
+    for i in range(len(w)):                   # gradient vérifié numériquement
+        e = np.zeros(len(w))
+        e[i] = 1e-5
+        up, down = loss_and_gradient(w + e, X, y, start)[0], loss_and_gradient(w - e, X, y, start)[0]
+        assert abs((up - down) / 2e-5 - g[i]) < 1e-4
+    assert loss_and_gradient(fit(data, 300), X, y, start)[0] < loss_and_gradient(0 * w, X, y, start)[0]
+
+
+def test_features_match_the_rules():
+    s = new_game(7, 4)
+    for move in legal_moves(s)[[0, 40, 60]]:
+        play(s, move)
+        moves = legal_moves(s)
+        X, me = move_features(s, moves), int(s[4])
+        for move, f in zip(moves, X):
+            t = s.copy()
+            play(t, move)
+            assert f[0] - f[6] == path_length(s, me) - path_length(t, me)
+            assert f[5] == path_length(t, 1 - me) - path_length(s, 1 - me)
 
 
 def test_server():
