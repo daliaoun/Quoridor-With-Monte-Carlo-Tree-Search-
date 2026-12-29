@@ -19,8 +19,8 @@ import numpy as np
 
 from quoridor.arena import match
 from quoridor.engine import legal_moves, nb_codes, new_game, play, playout, seed, winner
-from quoridor.mcts import (GRAVE, PPA, PPAF, PUCT, RAVE, SHUSS, UCB, UCT, AlphaBeta,
-                           FlatMC, Greedy, PUCTLearned, SequentialHalving, update_amaf)
+from quoridor.mcts import (WEIGHTS_FILE, GRAVE, PPA, PPAF, PUCT, RAVE, SHUSS, UCB, UCT,
+                           AlphaBeta, FlatMC, Greedy, PUCTLearned, SequentialHalving, update_amaf)
 
 OUT = Path(__file__).resolve().parent.parent / "resultats"
 SCALE = 1.0
@@ -80,7 +80,7 @@ def tournoi(pool):
     """Toutes rondes, playouts guidés, même nombre de simulations."""
     mc = {"sims": SIMS, "p_path": P}
     players = [(FlatMC, mc), (UCB, mc), (SequentialHalving, mc), (SHUSS, mc), (UCT, mc),
-               (RAVE, mc), (GRAVE, mc), (PUCT, mc), (Greedy, {}), (AlphaBeta, {"depth": 3})]
+               (RAVE, mc), (GRAVE, mc), (PUCT, mc), (PUCTLearned, mc), (Greedy, {}), (AlphaBeta, {"depth": 3})]
     rows = []
     for a, b in itertools.combinations(players, 2):
         r = match(a, b, games(100), seed0=3000, pool=pool)
@@ -201,6 +201,22 @@ def ablation(pool):
     return rows
 
 
+def generations(pool):
+    """Chaque génération contre l'heuristique de départ et contre la précédente."""
+    history = json.loads(WEIGHTS_FILE.read_text(encoding="utf-8"))["historique"]
+    kw = {"sims": SIMS, "p_path": P, "reuse": True}
+    rows = []
+    for i, h in enumerate(history):
+        me = (PUCTLearned, {**kw, "weights": h["poids"]})
+        old = (PUCT, kw) if i == 0 else (PUCTLearned, {**kw, "weights": history[i - 1]["poids"]})
+        a = match(me, (PUCT, kw), games(300), seed0=13_000, pool=pool)
+        b = a if i == 0 else match(me, old, games(300), seed0=14_000, pool=pool)
+        show(f"génération {i + 1} - heuristique", a)
+        show(f"génération {i + 1} - précédente", b)
+        rows.append({"generation": i + 1, "vs_heuristique": a, "vs_precedente": b})
+    return rows
+
+
 def appris(pool):
     """La politique apprise contre l'heuristique écrite à la main, à arbre conservé."""
     rows = []
@@ -230,7 +246,7 @@ def alphabeta(pool):
 def temps(pool):
     """Même temps de réflexion au lieu du même nombre de simulations."""
     rows = []
-    players = [("UCT", UCT, P), ("PUCT", PUCT, P), ("GRAVE", GRAVE, P),
+    players = [("UCT", UCT, P), ("PUCT", PUCT, P), ("PUCT appris", PUCTLearned, P), ("GRAVE", GRAVE, P),
                ("UCT aléatoire", UCT, 0.0), ("GRAVE aléatoire", GRAVE, 0.0), ("PPAF", PPAF, 0.0)]
     for name, cls, p in players:
         r = match((cls, {"seconds": 0.05, "p_path": p}), (AlphaBeta, {"depth": 2}),
@@ -241,7 +257,8 @@ def temps(pool):
 
 
 ALL = {f.__name__: f for f in (reglages, playouts, sans_heuristique, amaf, grave, tournoi,
-                               budget, plateaux, ablation, appris, alphabeta, temps)}
+                               budget, plateaux, ablation, generations, appris,
+                               alphabeta, temps)}
 
 if __name__ == "__main__":
     args = sys.argv[1:]
