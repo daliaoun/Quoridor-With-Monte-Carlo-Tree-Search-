@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quoridor MCTS</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='10' r='7' fill='%232f82ee'/><path d='M6 30C6 20 13 20 13 14h6c0 6 7 6 7 16z' fill='%232f82ee'/></svg>">
+<style>
+:root{--table:#1c2429;--panel:#273138;--line:#3a474f;--text:#eef1ee;--soft:#a9b6b9;
+--wood:#cf9a5c;--wood2:#b67e42;--frame:#7d4f27;--maple:#fbe9c6;--blue:#4b9bff;--red:#ff6a5e;--amber:#f3b95f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--table);color:var(--text);font:15px/1.45 Bahnschrift,"DIN Alternate","Segoe UI",sans-serif}
+main{display:grid;grid-template-columns:270px minmax(320px,1fr) 380px;gap:22px;max-width:1440px;margin:0 auto;padding:20px;align-items:start}
+h1{font-size:25px;margin:0 0 14px;font-weight:600}
+h2{font-size:16px;margin:0 0 8px;font-weight:600}
+section{border-top:1px solid var(--line);padding:14px 0}
+aside:not(.right) section:first-of-type{border:0;padding-top:0}
+.right section{margin-top:14px}
+label{display:block;margin:9px 0 3px;color:var(--soft)}
+select,button,input{font:inherit;color:inherit}
+select{width:100%;padding:7px 8px;background:var(--panel);border:1px solid var(--line);border-radius:4px}
+input[type=range]{width:100%;accent-color:var(--amber)}
+.modes label{display:flex;gap:8px;margin:0;padding:5px 0;color:var(--text);cursor:pointer}
+.modes input{accent-color:var(--blue)}
+button{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--soft)}
+button:disabled{opacity:.45;cursor:default}
+button.main{background:#1f6fd6;border-color:#1f6fd6;width:100%;margin-top:14px;padding:10px}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#board{width:100%;max-width:min(720px,calc(100vh - 170px));display:block;margin:0 auto;touch-action:manipulation}
+#status{min-height:30px;font-size:19px;text-align:center;margin:0 0 10px}
+#error{color:var(--red);text-align:center}
+.players{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.player{background:var(--panel);border-left:5px solid var(--c);padding:9px 12px;opacity:.65}
+.player.on{opacity:1}
+.player b{color:var(--c);font-weight:600}
+.player small{display:block;color:var(--soft);font-size:14px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-weight:400;color:var(--soft);text-align:right;font-size:13px;padding:3px 4px}
+td{text-align:right;padding:4px;border-top:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+tr.pick td{color:var(--amber)}
+tbody tr[data-move]:hover{background:var(--panel)}
+.bar{display:block;height:6px;background:var(--amber);min-width:1px}
+.hint{color:var(--soft);margin:6px 0 0;font-size:14px}
+.cell{fill:url(#w)}.legal{cursor:pointer}.legal .cell{fill:#e3b679}.legal:hover .cell{fill:#f3cf98}
+.gap{fill:transparent}.gap.can{cursor:pointer}
+.wall{fill:var(--maple);stroke:#5b3715;stroke-width:1.5}
+.ghost{fill:var(--maple);opacity:.6;pointer-events:none}
+.heat{fill:#6a3bd1;pointer-events:none}
+.look{fill:none;stroke:#6a3bd1;stroke-width:4;pointer-events:none}
+.coord{fill:#f1dcbd;font-size:14px;text-anchor:middle}
+.pct{font-size:14px;fill:#fff;text-anchor:middle;pointer-events:none;font-weight:600;paint-order:stroke;stroke:#3a1b86;stroke-width:3px}
+.pawn{pointer-events:none;transition:transform .22s ease-out}
+.score{display:flex;height:26px;margin:8px 0}
+.score i{display:block;background:var(--blue)}.score u{display:block;background:var(--red)}
+[hidden]{display:none!important}
+@media(max-width:1180px){main{grid-template-columns:250px 1fr}aside.right{grid-column:1/-1}}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:14px}.center{order:-1}h1{margin:0}}
+@media(prefers-reduced-motion:reduce){.pawn{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<aside>
+  <h1>Quoridor MCTS</h1>
+  <section class="modes" role="radiogroup" aria-label="Mode de jeu">
+    <h2>Mode de jeu</h2>
+    <label><input type="radio" name="mode" value="human" checked> Humain contre IA</label>
+    <label><input type="radio" name="mode" value="auto"> IA contre IA</label>
+    <label><input type="radio" name="mode" value="series"> Comparer sur une série</label>
+  </section>
+  <section>
+    <h2>Partie</h2>
+    <div class="pair">
+      <div><label for="n">Plateau</label><select id="n"><option value="5">5 × 5</option><option value="7" selected>7 × 7</option><option value="9">9 × 9</option></select></div>
+      <div><label for="walls">Murs par joueur</label><select id="walls"></select></div>
+    </div>
+    <div id="sideBox"><label for="side">Vous jouez</label><select id="side"><option value="0">Bleu (commence)</option><option value="1">Rouge</option></select></div>
+  </section>
+  <section id="agents"></section>
+  <button class="main" id="new">Nouvelle partie</button>
+</aside>
+
+<div class="center">
+  <p id="status" aria-live="polite"></p>
+  <svg id="board" role="group" aria-label="Plateau de Quoridor"></svg>
+  <p id="error" role="alert"></p>
+  <div class="row" style="justify-content:center">
+    <button id="undo">Annuler le coup</button>
+    <button id="pause" hidden>Pause</button>
+    <button id="stepBtn" hidden>Coup suivant</button>
+    <label id="heatBox" style="display:flex;gap:7px;align-items:center;margin:0"><input type="checkbox" id="heat" checked> Montrer la réflexion sur le plateau</label>
+  </div>
+</div>
+
+<aside class="right">
+  <div class="players">
+    <div class="player" id="p0" style="--c:var(--blue)"></div>
+    <div class="player" id="p1" style="--c:var(--red)"></div>
+  </div>
+  <section id="seriesBox" hidden></section>
+  <section id="think"><h2>Réflexion de l'IA</h2><p class="hint">Les coups étudiés par l'IA s'afficheront ici après son premier coup.</p></section>
+  <section id="compareBox">
+    <button id="compare">Demander leur avis à tous les algorithmes</button>
+    <div id="compareOut"></div>
+  </section>
+</aside>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const NAMES = ["PUCT","UCT","GRAVE","RAVE","SHUSS","Seq. Halving","PPA","PPAF","UCB","Flat MC","Alpha-bêta","Glouton","Aléatoire"];
+const COLORS = ["Bleu","Rouge"];
+const NS = "http://www.w3.org/2000/svg";
+let mode = "human", moves = [], pos = null, thought = null, busy = false, paused = false, run = 0, armed = null;
+
+/* ---------- réglages ---------- */
+function agentBox(id, title, def){
+  return `<div id="${id}Box"><h2>${title}</h2>
+  <label for="${id}Name">Algorithme</label><select id="${id}Name">${NAMES.map(x=>`<option${x===def?" selected":""}>${x}</option>`).join("")}</select>
+  <div id="${id}Mc"><label for="${id}Sims">Simulations par coup</label><select id="${id}Sims">${[100,300,1000,3000,10000].map(x=>`<option value="${x}"${x===1000?" selected":""}>${x.toLocaleString("fr")}</option>`).join("")}</select>
+  <label for="${id}Guided">Playouts guidés : <span id="${id}Pct">90</span> %</label><input type="range" id="${id}Guided" min="0" max="100" step="5" value="90"></div></div>`;
+}
+$("agents").innerHTML = agentBox("a","IA bleue","UCT") + '<div style="height:16px"></div>' + agentBox("b","IA rouge","PUCT");
+for (const id of ["a","b"]) {
+  $(id+"Guided").oninput = e => $(id+"Pct").textContent = e.target.value;
+  $(id+"Name").onchange = () => showAgent(id);
+}
+function showAgent(id){
+  const x = $(id+"Name").value;
+  $(id+"Mc").hidden = ["Alpha-bêta","Glouton","Aléatoire"].includes(x);
+  const own = x.startsWith("PPA");            // PPA apprend sa propre politique
+  $(id+"Guided").hidden = own; $(id+"Guided").previousElementSibling.hidden = own;
+}
+function wallChoices(){
+  const n = +$("n").value, def = {5:3,7:4,9:10}[n];
+  $("walls").innerHTML = Array.from({length:11},(_,i)=>`<option${i===def?" selected":""}>${i}</option>`).join("");
+}
+$("n").onchange = () => { wallChoices(); restart(); };
+$("walls").onchange = $("side").onchange = () => restart();
+const agent = id => ({name:$(id+"Name").value, sims:+$(id+"Sims").value, guided:+$(id+"Guided").value});
+const game = () => ({n:+$("n").value, walls:+$("walls").value, moves});
+const human = () => mode === "human" ? +$("side").value : -1;
+
+async function api(path, body){
+  const r = await fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || "Le serveur a renvoyé une erreur.");
+  return data;
+}
+function fail(e){ busy = false; $("error").textContent = e instanceof TypeError ? "Le serveur ne répond pas. Relancez python app.py puis rechargez la page." : e.message; draw(); }
+
+/* ---------- déroulement ---------- */
+function setMode(){
+  mode = document.querySelector("[name=mode]:checked").value;
+  const h = mode === "human", s = mode === "series";
+  $("sideBox").hidden = !h; $("undo").hidden = !h;
+  $("pause").hidden = $("stepBtn").hidden = mode !== "auto";
+  $("seriesBox").hidden = !s; $("heatBox").style.display = s ? "none" : "flex"; $("think").hidden = $("compareBox").hidden = s;
+  $("new").textContent = s ? "Lancer la série" : "Nouvelle partie";
+  sides(); restart(!s);
+}
+function sides(){
+  const h = human();
+  $("aBox").hidden = h === 0; $("bBox").hidden = h === 1;
+}
+async function restart(play = true){
+  const me = ++run; moves = []; thought = null; paused = false; armed = null; busy = false;
+  $("error").textContent = ""; $("compareOut").innerHTML = ""; $("pause").textContent = "Pause";
+  sides(); showThought();
+  try { const p = await api("state", game()); if (me !== run) return; pos = p; draw(); if (play && mode !== "series") next(); }
+  catch(e){ if (me === run) fail(e); }
+}
+async function push(move){
+  const me = run; moves = [...moves, move]; armed = null;
+  const p = await api("state", game()); if (me !== run) return false;
+  pos = p; draw(); return true;
+}
+async function next(force){
+  if (!pos || pos.winner >= 0 || busy || pos.turn === human() || mode === "series" || (paused && !force)) return;
+  if (moves.length >= 200) { $("status").textContent = "Partie nulle : 200 coups joués"; return; }
+  const me = run; busy = true; draw();
+  try {
+    const t0 = performance.now();
+    const t = await api("think", {...game(), agent: agent(pos.turn === 0 ? "a" : "b")});
+    const wait = (mode === "auto" ? 700 : 250) - (performance.now() - t0);
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    if (me !== run) return;
+    thought = t;
+    if (!await push(t.move)) return;
+    busy = false; draw(); showThought();
+    if (mode === "auto") next();
+  } catch(e){ if (me === run) fail(e); }
+}
+async function humanMove(m){
+  if (busy || !pos || pos.turn !== human() || !pos.legal.includes(m)) return;
+  $("compareOut").innerHTML = ""; thought = null; busy = true;
+  try { if (await push(m)) { busy = false; next(); } } catch(e){ fail(e); }
+}
+$("undo").onclick = async () => {
+  if (busy) return;
+  const first = human() === 0 ? 0 : 1;              // on garde le premier coup de l'IA
+  if (moves.length <= first) return;
+  moves = moves.slice(0, pos.turn === human() ? -2 : -1);
+  thought = null; const me = run;
+  try { const p = await api("state", game()); if (me === run) { pos = p; draw(); showThought(); } } catch(e){ fail(e); }
+};
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Reprendre" : "Pause"; if (!paused) next(); };
+$("stepBtn").onclick = () => { paused = true; $("pause").textContent = "Reprendre"; next(true); };
+$("heat").onchange = () => draw();
+$("new").onclick = () => mode === "series" ? series() : restart();
+document.querySelectorAll("[name=mode]").forEach(x => x.onchange = setMode);
+
+/* ---------- plateau ---------- */
+const S = 60, G = 12, M = 34, U = S + G;
+const isWall = m => m >= pos.n * pos.n;
+function spot(m){                                    // rectangle occupé par un coup
+  const n = pos.n;
+  if (!isWall(m)) return {x:M+(m%n)*U, y:M+Math.floor(m/n)*U, w:S, h:S};
+  let k = m - n*n; const q = n-1, v = k >= q*q; if (v) k -= q*q;
+  const x = M+(k%q)*U, y = M+Math.floor(k/q)*U;
+  return v ? {x:x+S, y, w:G, h:2*S+G} : {x, y:y+S, w:2*S+G, h:G};
+}
+function el(tag, attrs, parent){
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent.append(e); return e;
+}
+const rect = (m, cls, p, extra = {}) => { const r = spot(m); return el("rect",{x:r.x,y:r.y,width:r.w,height:r.h,rx:isWall(m)?3:4,class:cls,...extra},p); };
+let pawnEls = [], drawnRun = -1;
+
+function draw(){
+  if (!pos) return;
+  const n = pos.n, svg = $("board"), size = 2*M + n*S + (n-1)*G;
+  const mine = !busy && pos.winner < 0 && pos.turn === human(), legal = new Set(mine ? pos.legal : []);
+  const old = pawnEls.map(p => p.style.transform);
+  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  svg.innerHTML = `<defs><linearGradient id="w" x2="1" y2=".3"><stop stop-color="#d4a064"/><stop offset=".5" stop-color="#c99253"/><stop offset="1" stop-color="#d09b5e"/></linearGradient></defs><rect width="${size}" height="${size}" rx="8" fill="#7d4f27"/><rect x="${M-6}" y="${M-6}" width="${size-2*M+12}" height="${size-2*M+12}" fill="#8c5a2d"/>`;
+  el("rect",{x:M,y:M-6,width:size-2*M,height:4,fill:"#4b9bff"},svg);          // but du bleu
+  el("rect",{x:M,y:size-M+2,width:size-2*M,height:4,fill:"#ff6a5e"},svg);     // but du rouge
+  for (let i=0;i<n;i++){
+    el("text",{x:M+i*U+S/2,y:size-9,class:"coord"},svg).textContent = "abcdefghi"[i];
+    el("text",{x:14,y:M+i*U+S/2+5,class:"coord"},svg).textContent = n-i;
+  }
+  for (let m=0;m<n*n;m++){
+    const g = el("g", legal.has(m)?{class:"legal",tabindex:0,role:"button","aria-label":`Aller en ${"abcdefghi"[m%n]}${n-Math.floor(m/n)}`}:{}, svg);
+    rect(m,"cell",g);
+    if (legal.has(m)) {
+      const r = spot(m); el("circle",{cx:r.x+S/2,cy:r.y+S/2,r:7,fill:human()===0?"#1f6fd6":"#d23b30"},g);
+      g.onclick = () => humanMove(m); g.onkeydown = e => { if (e.key==="Enter"||e.key===" ") { e.preventDefault(); humanMove(m); } };
+    }
+  }
+  const ghost = el("rect",{class:"ghost",rx:3,visibility:"hidden"},svg);
+  const preview = m => { if (m===null) return ghost.setAttribute("visibility","hidden");
+    const r = spot(m); for (const [k,v] of [["x",r.x],["y",r.y],["width",r.w],["height",r.h],["visibility","visible"]]) ghost.setAttribute(k,v); };
+  if (thought && $("heat").checked) {
+    const top = thought.candidates.slice(0,6), best = Math.max(...top.map(c=>c.share), .01);
+    top.forEach(c => rect(c.move,"heat",svg,{opacity:.18+.6*c.share/best}));
+    top.slice(0,4).forEach(c => { if (c.share<.02 || pos.pawns.includes(c.move)) return; const r = spot(c.move);
+      el("text",{x:r.x+(isWall(c.move)?r.w/2:21),y:r.y+(isWall(c.move)?r.h/2+5:16),class:"pct"},svg).textContent = Math.round(100*c.share)+" %"; });
+  }
+  pos.walls.forEach(m => rect(m,"wall",svg));
+  if (thought && isWall(thought.move) && $("heat").checked) rect(thought.move,"look",svg);
+  if (mine && pos.left[human()] > 0) {
+    const q = n-1, wallAt = (r,c,v) => n*n + (v?q*q:0) + r*q + c;
+    const zone = (x,y,w,h,choices) => {              // le mur part de ce passage, sinon du précédent
+      const m = choices.find(k => legal.has(k)); if (m===undefined) return;
+      const z = el("rect",{x,y,width:w,height:h,class:"gap can"},svg);
+      z.onpointerenter = e => { if (e.pointerType==="mouse") preview(m); };
+      z.onpointerleave = e => { if (e.pointerType==="mouse") preview(null); };
+      z.onclick = e => { if (e.pointerType==="touch" && armed!==m) { armed = m; preview(m); $("status").textContent = "Touchez encore pour poser ce mur"; } else humanMove(m); };
+    };
+    for (let r=0;r<n;r++) for (let c=0;c<n;c++){
+      const x = M+c*U, y = M+r*U;
+      if (r<q) zone(x,y+S-3,S,G+6,[c<q&&wallAt(r,c,0),c>0&&wallAt(r,c-1,0)].filter(k=>k!==false));
+      if (c<q) zone(x+S-3,y,G+6,S,[r<q&&wallAt(r,c,1),r>0&&wallAt(r-1,c,1)].filter(k=>k!==false));
+    }
+  }
+  pawnEls = pos.pawns.map((p,i) => {
+    const r = spot(p), to = `translate(${r.x+S/2}px,${r.y+S/2}px)`, g = el("g",{class:"pawn"},svg);
+    const c = i ? ["#e2473b","#8e1f17"] : ["#2f82ee","#12468f"];
+    g.innerHTML = `<ellipse cy="19" rx="18" ry="6" fill="#0004"/><path d="M-15 19C-15 9-6 8-5-2H5C6 8 15 9 15 19Z" fill="${c[0]}" stroke="${c[1]}" stroke-width="2"/><circle cy="-10" r="11" fill="${c[0]}" stroke="${c[1]}" stroke-width="2"/>`;
+    g.style.transform = drawnRun===run && old[i] || to;
+    if (old[i]!==to) { g.getBoundingClientRect(); g.style.transform = to; }
+    return g;
+  });
+  drawnRun = run;
+  for (const i of [0,1]) {
+    const name = i===human() ? "Vous" : agent(i?"b":"a").name, d = pos.distances[i];
+    $("p"+i).className = "player" + (pos.winner<0 ? (pos.turn===i?" on":"") : (pos.winner===i?" on":""));
+    $("p"+i).innerHTML = `<b>${COLORS[i]}</b> ${name}<small>${pos.left[i]} mur${pos.left[i]>1?"s":""} restant${pos.left[i]>1?"s":""}</small><small>${d} pas jusqu'au but</small>`;
+  }
+  $("status").textContent = mode==="series" ? "Position de départ" : pos.winner>=0 ? (pos.winner===human() ? "Vous avez gagné" : `${COLORS[pos.winner]} a gagné`) + ` en ${moves.length} coups`
+    : mine ? "À vous : avancez le pion ou posez un mur entre deux cases" : busy ? `${COLORS[pos.turn]} réfléchit` : `Au tour de ${COLORS[pos.turn]}`;
+  $("undo").disabled = busy || moves.length < (human()===0?1:2);
+  $("stepBtn").disabled = busy || pos.winner>=0; $("pause").disabled = pos.winner>=0;
+  $("compare").disabled = busy || pos.winner>=0;
+}
+
+/* ---------- réflexion ---------- */
+const pct = x => x===undefined||x===null ? "" : (100*x).toFixed(0)+" %";
+function showThought(){
+  const t = thought, box = $("think");
+  if (!t) { box.innerHTML = `<h2>Réflexion de l'IA</h2><p class="hint">Les coups étudiés par l'IA s'afficheront ici après son prochain coup.</p>`; return; }
+  let h = `<h2>${t.agent} (${COLORS[t.player]}) joue ${t.name}</h2>`;
+  if (!t.candidates.length) { box.innerHTML = h + `<p class="hint">Cet algorithme ne fait pas de simulations : il n'y a pas de statistiques à montrer. Temps : ${(1000*t.time).toFixed(1)} ms.</p>`; return; }
+  const extra = t.candidates[0].prior!==undefined ? ["prior","A priori"] : t.candidates.some(c=>c.amaf!==undefined) ? ["amaf","AMAF"] : null;
+  h += `<p class="hint" style="margin:0 0 8px">${t.sims.toLocaleString("fr")} simulations en ${(1000*t.time).toFixed(0)} ms` + (t.nodes ? `, ${t.nodes.toLocaleString("fr")} positions dans l'arbre, profondeur ${t.depth}` : "") + `</p>
+  <table><thead><tr><th>Coup</th><th style="width:34%">Visites</th><th>Victoire</th>${extra?`<th>${extra[1]}</th>`:""}</tr></thead><tbody>`;
+  t.candidates.slice(0,7).forEach((c,i) => h += `<tr data-move="${c.move}" class="${i?"":"pick"}"><td>${c.name}</td><td>${c.visits.toLocaleString("fr")}<i class="bar" style="width:${100*c.share}%"></i></td><td>${pct(c.winrate)}</td>${extra?`<td>${pct(c[extra[0]])}</td>`:""}</tr>`);
+  h += "</tbody></table>";
+  if (t.line.length>1) h += `<p style="margin:10px 0 0">Suite prévue : ${t.line.map(m=>m.name).join(", ")}</p>`;
+  h += curve(t) + `<p class="hint">h : mur horizontal, v : mur vertical. Le mur e4h passe sous les cases e4 et f4, le mur e4v à droite de e4 et e3.</p>`;
+  box.innerHTML = h;
+}
+function curve(t){                                   // comment les visites se concentrent
+  const H = t.history; if (H.length<3) return "";
+  const W = 360, B = 110, col = ["#f3b95f","#8fc7ff","#c9a4ff","#8fd6a8"], lx = s => Math.log(s/H[0].sims)/Math.log(H.at(-1).sims/H[0].sims)*(W-10)+5;
+  const top = Math.max(.05,...H.flatMap(p=>p.shares));
+  let s = `<h2 style="margin-top:14px">Part des visites pendant la recherche</h2><svg viewBox="0 0 ${W} ${B+18}" style="width:100%" role="img" aria-label="Évolution de la part des visites des quatre meilleurs coups"><line x1="5" x2="${W-5}" y1="${B}" y2="${B}" stroke="#3a474f"/>`;
+  t.candidates.slice(0,4).forEach((c,i)=> s += `<polyline fill="none" stroke="${col[i]}" stroke-width="${i?1.8:3}" points="${H.map(p=>`${lx(p.sims).toFixed(1)},${(B-(p.shares[i]||0)/top*(B-8)).toFixed(1)}`).join(" ")}"/>`);
+  s += `<text x="5" y="${B+14}" fill="#a9b6b9" font-size="12">${H[0].sims} simulations</text><text x="${W-5}" y="${B+14}" fill="#a9b6b9" font-size="12" text-anchor="end">${H.at(-1).sims.toLocaleString("fr")}</text></svg><div class="row" style="gap:14px">`;
+  return s + t.candidates.slice(0,4).map((c,i)=>`<span><i style="display:inline-block;width:14px;height:3px;vertical-align:middle;background:${col[i]}"></i> ${c.name}</span>`).join("") + "</div>";
+}
+$("compare").onclick = async () => {
+  const me = run, at = moves.length; paused = true; $("pause").textContent = "Reprendre";
+  $("compare").disabled = true; $("compareOut").innerHTML = '<p class="hint">Calcul en cours</p>';
+  const id = human()===0 ? "b" : human()===1 ? "a" : pos.turn ? "b" : "a";
+  try {
+    const rows = await api("compare", {...game(), agent: agent(id)});
+    if (me!==run || at!==moves.length) { $("compareOut").innerHTML = ""; return; }
+    $("compareOut").innerHTML = `<p class="hint">Coup choisi pour ${COLORS[pos.turn]} dans la position actuelle, avec ${agent(id).sims.toLocaleString("fr")} simulations et ${agent(id).guided} % de coups guidés.</p>
+    <table><thead><tr><th>Algorithme</th><th>Coup</th><th>Visites</th><th>Victoire</th><th>Temps</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.agent}</td><td>${r.name}</td><td>${pct(r.share)}</td><td>${pct(r.winrate)}</td><td>${(1000*r.time).toFixed(0)} ms</td></tr>`).join("")}</tbody></table>`;
+  } catch(e){ $("compareOut").innerHTML = ""; fail(e); } finally { $("compare").disabled = busy || pos.winner>=0; }
+};
+
+/* ---------- séries ---------- */
+async function series(){
+  const me = ++run, A = agent("a"), B = agent("b"), total = 40, g = game();
+  let score = 0, plies = 0, ms = [0,0];
+  $("error").textContent = "";
+  for (let k=0;k<=total;k++){
+    const p = k ? score/k : .5, z = 1.96, half = k ? z*Math.sqrt(p*(1-p)/k+z*z/(4*k*k))/(1+z*z/k) : .5, mid = k ? (p+z*z/(2*k))/(1+z*z/k) : .5;
+    $("seriesBox").innerHTML = `<h2>${A.name} contre ${B.name}</h2><p>${k} partie${k>1?"s":""} sur ${total}</p>
+      <div class="score"><i style="width:${100*p}%"></i><u style="width:${100-100*p}%"></u></div>` + (k ? `<table><tbody>
+      <tr><td>Victoires de ${A.name} (bleu)</td><td>${pct(p)}</td></tr><tr><td>Intervalle à 95 %</td><td>${pct(mid-half)} à ${pct(mid+half)}</td></tr>
+      <tr><td>Longueur moyenne</td><td>${(plies/k).toFixed(0)} coups</td></tr><tr><td>Temps par coup</td><td>${(ms[0]/k).toFixed(0)} ms et ${(ms[1]/k).toFixed(0)} ms</td></tr></tbody></table>` : "") +
+      `<p class="hint">Chaque ouverture (2 coups au hasard) est jouée deux fois en échangeant les places : chacun commence une partie sur deux.</p>`;
+    if (k===total) break;
+    try { const r = await api("game",{n:g.n,walls:g.walls,a:A,b:B,seed:k}); if (me!==run) return; score += r.score; plies += r.plies; ms = ms.map((x,i)=>x+r.ms[i]); }
+    catch(e){ if (me===run) fail(e); return; }
+  }
+}
+wallChoices(); showAgent("a"); showAgent("b"); setMode();
+</script>
+</body>
+</html>
