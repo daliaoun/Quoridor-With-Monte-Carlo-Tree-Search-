@@ -285,6 +285,91 @@ def play(s, move):
     s[5] += 1
 
 
+# ------------------------------------------------------------------ playouts
+
+@njit(cache=True)
+def seed(x):
+    """Fixe la graine du générateur aléatoire utilisé par les playouts."""
+    np.random.seed(x)
+
+
+@njit(cache=True)
+def random_move(s, buf):
+    """
+    Coup légal tiré uniformément. On tire parmi (déplacements + tous les murs)
+    et on recommence si le mur n'est pas légal : le tirage reste uniforme et on
+    évite de générer toute la liste.
+    """
+    n = s[6]
+    k = pawn_moves(s, buf)
+    nb_walls = 2 * (n - 1) * (n - 1) if s[2 + s[4]] > 0 else 0
+    for _ in range(1000):
+        i = np.random.randint(0, k + nb_walls)
+        if i < k:
+            return buf[i]
+        move = n * n + i - k
+        if wall_fits(s, move) and wall_leaves_paths(s, move):
+            return np.int16(move)
+    return buf[np.random.randint(0, k)]
+
+
+@njit(cache=True)
+def playout(s, p_path, played, nb_played, max_plies):
+    """
+    Joue la partie jusqu'au bout et renvoie (résultat, nombre de coups notés).
+    Résultat du point de vue du joueur 0 : 1 victoire, 0 défaite.
+
+    p_path = 0   : playout purement aléatoire.
+    p_path = 0.8 : 80 % du temps le pion avance sur son plus court chemin,
+                   20 % du temps le coup est aléatoire (playout guidé).
+
+    `played` reçoit les coups joués (code + joueur), utilisés par RAVE et GRAVE.
+    Si la partie dure trop, on tranche par la distance restante.
+    """
+    n = s[6]
+    total = nb_codes(n)
+    buf = np.empty(total, dtype=np.int16)
+    dist = np.empty((2, n * n), dtype=np.int16)
+    distances(s, 0, dist[0])
+    distances(s, 1, dist[1])
+
+    for _ in range(max_plies):
+        w = winner(s)
+        if w >= 0:
+            return 1.0 - w, nb_played
+        turn = s[4]
+        move = np.int16(-1)
+        if np.random.random() < p_path:
+            k = pawn_moves(s, buf)
+            best, ties = 10000, 0
+            for i in range(k):
+                d = dist[turn, buf[i]]
+                if d < best:
+                    best, ties = d, 1
+                    move = buf[i]
+                elif d == best:            # égalité : choix au hasard
+                    ties += 1
+                    if np.random.randint(0, ties) == 0:
+                        move = buf[i]
+        if move < 0:
+            move = random_move(s, buf)
+        if nb_played < len(played):
+            played[nb_played] = turn * total + move
+            nb_played += 1
+        play(s, move)
+        if move >= n * n:                  # un mur change les distances
+            distances(s, 0, dist[0])
+            distances(s, 1, dist[1])
+
+    w = winner(s)
+    if w >= 0:
+        return 1.0 - w, nb_played
+    d0, d1 = dist[0, s[0]], dist[1, s[1]]
+    if d0 == d1:
+        return 0.5, nb_played
+    return (1.0 if d0 < d1 else 0.0), nb_played
+
+
 # ---------------------------------------------------------------- affichage
 
 def move_name(move, n):
