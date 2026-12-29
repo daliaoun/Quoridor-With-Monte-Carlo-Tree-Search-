@@ -370,6 +370,36 @@ def playout(s, p_path, played, nb_played, max_plies):
     return (1.0 if d0 < d1 else 0.0), nb_played
 
 
+# --------------------------------------------------------------- heuristique
+
+@njit(cache=True)
+def race_after(s, moves):
+    """
+    Pour chaque coup : (distance de l'adversaire - ma distance) après ce coup.
+    Plus la valeur est grande, plus le coup est bon pour le joueur au trait.
+    Sert de politique a priori à PUCT et d'évaluation au joueur glouton.
+    """
+    n = s[6]
+    turn = s[4]
+    dist = np.empty((2, n * n), dtype=np.int16)
+    on_path = np.zeros(n * n * 4, dtype=np.bool_)
+    mark_shortest_path(s, 0, dist[0], on_path)
+    mark_shortest_path(s, 1, dist[1], on_path)
+    mine, his = dist[turn, s[turn]], dist[1 - turn, s[1 - turn]]
+    out = np.empty(len(moves), dtype=np.float64)
+    for i in range(len(moves)):
+        move = moves[i]
+        if move < n * n:
+            out[i] = his - dist[turn, move]
+        elif not wall_cuts(n, move, on_path):
+            out[i] = his - mine            # le mur ne gêne personne
+        else:
+            set_wall(s, move, 1)
+            out[i] = path_length(s, 1 - turn) - path_length(s, turn)
+            set_wall(s, move, 0)
+    return out
+
+
 # ---------------------------------------------------------------- affichage
 
 def move_name(move, n):
