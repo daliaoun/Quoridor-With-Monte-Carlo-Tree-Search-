@@ -370,6 +370,94 @@ def playout(s, p_path, played, nb_played, max_plies):
     return (1.0 if d0 < d1 else 0.0), nb_played
 
 
+# ---------------------------------------------- playouts adaptatifs (PPA, PPAF)
+
+@njit(cache=True)
+def policy_codes(s, features):
+    """
+    Coups légaux et leur code dans la table des poids de PPA.
+
+    PPA  : un code par joueur et par coup.
+    PPAF : le code contient en plus une caractéristique du coup (0 ou 1) :
+             - déplacement : le pion se rapproche-t-il du but ?
+             - mur : coupe-t-il le plus court chemin de l'adversaire sans couper le mien ?
+    """
+    n = s[6]
+    turn = s[4]
+    total = nb_codes(n)
+    moves = legal_moves(s)
+    codes = np.empty(len(moves), dtype=np.int64)
+    mine = np.empty(n * n, dtype=np.int16)
+    his = np.empty(n * n, dtype=np.int16)
+    my_path = np.zeros(n * n * 4, dtype=np.bool_)
+    his_path = np.zeros(n * n * 4, dtype=np.bool_)
+    if features:
+        mark_shortest_path(s, turn, mine, my_path)
+        mark_shortest_path(s, 1 - turn, his, his_path)
+    for i in range(len(moves)):
+        move = moves[i]
+        feature = False
+        if features:
+            if move < n * n:
+                feature = mine[move] < mine[s[turn]]
+            else:
+                feature = wall_cuts(n, move, his_path) and not wall_cuts(n, move, my_path)
+        codes[i] = 2 * (turn * total + move) + (1 if feature else 0)
+    return moves, codes
+
+
+@njit(cache=True)
+def softmax(policy, codes):
+    p = np.empty(len(codes))
+    for i in range(len(codes)):
+        p[i] = np.exp(policy[codes[i]])
+    return p / p.sum()
+
+
+@njit(cache=True)
+def playout_policy(s, policy, features, played, nb_played, max_plies):
+    """Playout où chaque coup est tiré avec une probabilité proportionnelle à exp(poids)."""
+    total = nb_codes(s[6])
+    for _ in range(max_plies):
+        w = winner(s)
+        if w >= 0:
+            return 1.0 - w, nb_played
+        moves, codes = policy_codes(s, features)
+        p = softmax(policy, codes)
+        u, i = np.random.random(), 0
+        while i < len(p) - 1 and u > p[i]:
+            u -= p[i]
+            i += 1
+        if nb_played < len(played):
+            played[nb_played] = s[4] * total + moves[i]
+            nb_played += 1
+        play(s, moves[i])
+    d0, d1 = path_length(s, 0), path_length(s, 1)
+    if d0 == d1:
+        return 0.5, nb_played
+    return (1.0 if d0 < d1 else 0.0), nb_played
+
+
+@njit(cache=True)
+def adapt(s, policy, features, played, nb_played, who_won, alpha):
+    """
+    Apprentissage de PPA : on rejoue la partie depuis la racine et on augmente
+    le poids des coups du gagnant, en diminuant celui des autres coups possibles.
+    """
+    total = nb_codes(s[6])
+    old = policy.copy()
+    for k in range(nb_played):
+        move = played[k] % total
+        if s[4] == who_won:
+            moves, codes = policy_codes(s, features)
+            p = softmax(old, codes)
+            for i in range(len(moves)):
+                policy[codes[i]] -= alpha * p[i]
+                if moves[i] == move:
+                    policy[codes[i]] += alpha
+        play(s, move)
+
+
 # --------------------------------------------------------------- heuristique
 
 @njit(cache=True)
