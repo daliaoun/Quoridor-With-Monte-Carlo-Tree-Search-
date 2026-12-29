@@ -1,0 +1,316 @@
+"""
+Moteur de Quoridor (taille de plateau et nombre de murs libres).
+
+L'état d'une partie est un simple tableau numpy d'entiers. Ce choix permet de
+compiler les règles avec numba : un playout prend quelques microsecondes,
+ce qui est indispensable pour faire des milliers de simulations par coup.
+
+Contenu du tableau `s` :
+    s[0], s[1]   case du pion du joueur 0 et du joueur 1 (case = ligne * n + colonne)
+    s[2], s[3]   murs restants du joueur 0 et du joueur 1
+    s[4]         joueur au trait (0 ou 1)
+    s[5]         nombre de coups joués
+    s[6]         taille n du plateau
+    s[7 ...]     (n-1)*(n-1) emplacements de murs : 0 vide, 1 horizontal, 2 vertical
+    ensuite      n*n*4 passages : 1 si on peut sortir de la case vers haut, bas, gauche, droite
+
+Joueur 0 : part de la ligne du bas, doit atteindre la ligne 0 (en haut).
+Joueur 1 : part de la ligne du haut, doit atteindre la ligne n-1 (en bas).
+
+Un coup est un entier :
+    0 .. n*n-1                déplacer le pion sur cette case
+    n*n + r*(n-1) + c         mur horizontal sous les cases (r, c) et (r, c+1)
+    n*n + (n-1)^2 + ...       mur vertical à droite des cases (r, c) et (r+1, c)
+"""
+
+import numpy as np
+from numba import njit
+
+HEADER = 7
+UP, DOWN, LEFT, RIGHT = 0, 1, 2, 3
+
+
+def new_game(n=7, walls=4):
+    """Position de départ."""
+    m = n - 1
+    s = np.zeros(HEADER + m * m + n * n * 4, dtype=np.int16)
+    s[0] = m * n + n // 2
+    s[1] = n // 2
+    s[2] = s[3] = walls
+    s[6] = n
+    passages = s[HEADER + m * m:].reshape(n, n, 4)
+    passages[:] = 1
+    passages[0, :, UP] = 0
+    passages[m, :, DOWN] = 0
+    passages[:, 0, LEFT] = 0
+    passages[:, m, RIGHT] = 0
+    return s
+
+
+@njit(cache=True)
+def nb_codes(n):
+    """Nombre total de coups possibles à imaginer sur un plateau n x n."""
+    return n * n + 2 * (n - 1) * (n - 1)
+
+
+@njit(cache=True)
+def step(cell, d, n):
+    if d == UP:
+        return cell - n
+    if d == DOWN:
+        return cell + n
+    if d == LEFT:
+        return cell - 1
+    return cell + 1
+
+
+@njit(cache=True)
+def is_open(s, cell, d):
+    n = s[6]
+    return s[HEADER + (n - 1) * (n - 1) + cell * 4 + d] == 1
+
+
+@njit(cache=True)
+def winner(s):
+    """0 ou 1 si un joueur a gagné, -1 sinon."""
+    n = s[6]
+    if s[0] < n:
+        return 0
+    if s[1] >= n * (n - 1):
+        return 1
+    return -1
+
+
+# ----------------------------------------------------------------- distances
+
+@njit(cache=True)
+def distances(s, player, dist):
+    """
+    Parcours en largeur depuis la ligne d'arrivée du joueur.
+    dist[case] = nombre de pas jusqu'au but (-1 si inaccessible).
+    Les pions sont ignorés, comme dans la règle officielle.
+    """
+    n = s[6]
+    queue = np.empty(n * n, dtype=np.int16)
+    dist[:] = -1
+    first = 0 if player == 0 else n * (n - 1)
+    for i in range(n):
+        dist[first + i] = 0
+        queue[i] = first + i
+    head, tail = 0, n
+    while head < tail:
+        cell = queue[head]
+        head += 1
+        for d in range(4):
+            if is_open(s, cell, d):
+                nxt = step(cell, d, n)
+                if dist[nxt] < 0:
+                    dist[nxt] = dist[cell] + 1
+                    queue[tail] = nxt
+                    tail += 1
+
+
+@njit(cache=True)
+def path_length(s, player):
+    """Longueur du plus court chemin du joueur jusqu'à son but (-1 si bloqué)."""
+    dist = np.empty(s[6] * s[6], dtype=np.int16)
+    distances(s, player, dist)
+    return dist[s[player]]
+
+
+# --------------------------------------------------------------------- murs
+
+@njit(cache=True)
+def set_wall(s, move, value):
+    """Pose (value=1) ou retire (value=0) un mur, sans toucher aux réserves."""
+    n = s[6]
+    m = n - 1
+    k = move - n * n
+    vertical = k >= m * m
+    if vertical:
+        k -= m * m
+    r, c = k // m, k % m
+    s[HEADER + k] = 0 if value == 0 else (2 if vertical else 1)
+    base = HEADER + m * m
+    a = r * n + c
+    is_passage = 1 - value
+    if vertical:
+        b = a + n
+        s[base + a * 4 + RIGHT] = is_passage
+        s[base + (a + 1) * 4 + LEFT] = is_passage
+        s[base + b * 4 + RIGHT] = is_passage
+        s[base + (b + 1) * 4 + LEFT] = is_passage
+    else:
+        b = a + 1
+        s[base + a * 4 + DOWN] = is_passage
+        s[base + (a + n) * 4 + UP] = is_passage
+        s[base + b * 4 + DOWN] = is_passage
+        s[base + (b + n) * 4 + UP] = is_passage
+
+
+@njit(cache=True)
+def wall_fits(s, move):
+    """Le mur ne croise et ne chevauche aucun mur déjà posé."""
+    n = s[6]
+    m = n - 1
+    k = move - n * n
+    kind = 1
+    if k >= m * m:
+        k -= m * m
+        kind = 2
+    r, c = k // m, k % m
+    w = HEADER
+    if s[w + k] != 0:
+        return False
+    if kind == 1:
+        if c > 0 and s[w + k - 1] == 1:
+            return False
+        if c < m - 1 and s[w + k + 1] == 1:
+            return False
+    else:
+        if r > 0 and s[w + k - m] == 2:
+            return False
+        if r < m - 1 and s[w + k + m] == 2:
+            return False
+    return True
+
+
+@njit(cache=True)
+def wall_leaves_paths(s, move):
+    """Après la pose du mur, chaque joueur garde un chemin vers son but."""
+    set_wall(s, move, 1)
+    ok = path_length(s, 0) >= 0 and path_length(s, 1) >= 0
+    set_wall(s, move, 0)
+    return ok
+
+
+@njit(cache=True)
+def mark_shortest_path(s, player, dist, on_path):
+    """
+    Marque les passages utilisés par UN plus court chemin du joueur.
+    on_path[case * 4 + direction] = True, dans les deux sens.
+    """
+    n = s[6]
+    distances(s, player, dist)
+    cell = s[player]
+    while dist[cell] > 0:
+        for d in range(4):
+            if is_open(s, cell, d):
+                nxt = step(cell, d, n)
+                if dist[nxt] == dist[cell] - 1:
+                    on_path[cell * 4 + d] = True
+                    on_path[nxt * 4 + (d ^ 1)] = True
+                    cell = nxt
+                    break
+
+
+@njit(cache=True)
+def wall_cuts(n, move, on_path):
+    """Le mur coupe-t-il un des passages marqués ?"""
+    m = n - 1
+    k = move - n * n
+    if k >= m * m:
+        k -= m * m
+        a = (k // m) * n + k % m
+        return on_path[a * 4 + RIGHT] or on_path[(a + n) * 4 + RIGHT]
+    a = (k // m) * n + k % m
+    return on_path[a * 4 + DOWN] or on_path[(a + 1) * 4 + DOWN]
+
+
+# -------------------------------------------------------------------- coups
+
+@njit(cache=True)
+def pawn_moves(s, out):
+    """Déplacements du pion, avec saut et saut en diagonale. Renvoie leur nombre."""
+    n = s[6]
+    me, opp = s[s[4]], s[1 - s[4]]
+    count = 0
+    for d in range(4):
+        if not is_open(s, me, d):
+            continue
+        nxt = step(me, d, n)
+        if nxt != opp:
+            out[count] = nxt
+            count += 1
+        elif is_open(s, opp, d):          # saut tout droit
+            out[count] = step(opp, d, n)
+            count += 1
+        else:                             # mur ou bord derrière : diagonales
+            sides = (LEFT, RIGHT) if d < 2 else (UP, DOWN)
+            for side in sides:
+                if is_open(s, opp, side):
+                    out[count] = step(opp, side, n)
+                    count += 1
+    return count
+
+
+@njit(cache=True)
+def legal_moves(s):
+    """
+    Tous les coups légaux.
+
+    Vérifier qu'un mur n'enferme personne demande deux parcours en largeur.
+    On évite la plupart de ces calculs : on trace un plus court chemin pour
+    chaque joueur, et un mur qui ne coupe aucun des deux est forcément légal.
+    """
+    n = s[6]
+    m = n - 1
+    out = np.empty(nb_codes(n), dtype=np.int16)
+    count = pawn_moves(s, out)
+    if s[2 + s[4]] == 0:
+        return out[:count].copy()
+
+    dist = np.empty(n * n, dtype=np.int16)
+    on_path = np.zeros(n * n * 4, dtype=np.bool_)
+    mark_shortest_path(s, 0, dist, on_path)
+    mark_shortest_path(s, 1, dist, on_path)
+    for move in range(n * n, n * n + 2 * m * m):
+        if wall_fits(s, move):
+            if not wall_cuts(n, move, on_path) or wall_leaves_paths(s, move):
+                out[count] = move
+                count += 1
+    return out[:count].copy()
+
+
+@njit(cache=True)
+def play(s, move):
+    """Joue le coup sur place."""
+    turn = s[4]
+    if move < s[6] * s[6]:
+        s[turn] = move
+    else:
+        set_wall(s, move, 1)
+        s[2 + turn] -= 1
+    s[4] = 1 - turn
+    s[5] += 1
+
+
+# ---------------------------------------------------------------- affichage
+
+def move_name(move, n):
+    """Nom lisible : e2 (pion), e2h (mur horizontal), e2v (mur vertical)."""
+    m = n - 1
+    if move < n * n:
+        return "abcdefghijk"[move % n] + str(n - move // n)
+    k = move - n * n
+    kind = "h"
+    if k >= m * m:
+        k -= m * m
+        kind = "v"
+    return "abcdefghijk"[k % m] + str(n - k // m) + kind
+
+
+def to_text(s):
+    """Plateau en texte, pratique pour déboguer."""
+    n = int(s[6])
+    lines = []
+    for r in range(n):
+        row, under = "", ""
+        for c in range(n):
+            cell = r * n + c
+            row += "0" if s[0] == cell else "1" if s[1] == cell else "."
+            if c < n - 1:
+                row += " " if is_open(s, cell, RIGHT) else "|"
+            under += ("-" if r < n - 1 and not is_open(s, cell, DOWN) else " ") + " "
+        lines += [row, under]
+    return "\n".join(lines[:-1])
