@@ -1,7 +1,7 @@
 """
 Apprentissage de la politique a priori par parties contre soi-même.
 
-    python -m quoridor.apprentissage 400 2500 2     (parties, simulations, générations)
+    python -m quoridor.apprentissage 400 2500 3     (parties, simulations, générations)
 
 C'est l'idée d'AlphaZero en version très simple :
   1. PUCT joue contre lui-même avec beaucoup de simulations ;
@@ -94,7 +94,7 @@ def train(games, sims, weights=None, seed0=100_000):
 if __name__ == "__main__":
     games = int(sys.argv[1]) if len(sys.argv) > 1 else 400
     sims = int(sys.argv[2]) if len(sys.argv) > 2 else 2500
-    generations = int(sys.argv[3]) if len(sys.argv) > 3 else 2
+    generations = int(sys.argv[3]) if len(sys.argv) > 3 else 3
     w, history = None, []                        # génération 0 : l'heuristique
     for g in range(1, generations + 1):
         print(f"Génération {g} : {games} parties")
