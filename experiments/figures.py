@@ -120,7 +120,7 @@ def fig_tournoi():
     names, M = ranking(load("tournoi"))
     k = len(names)
     table = np.column_stack([M, np.nanmean(M, axis=1)])
-    fig, ax = plt.subplots(figsize=(9.6, 5.8))
+    fig, ax = plt.subplots(figsize=(10.4, 6.2))
     cmap = LinearSegmentedColormap.from_list("d", ["#ec4647", "#efefef", "#257de0"])
     ax.imshow(np.where(np.isnan(table), 0.5, table), cmap=cmap, vmin=0, vmax=1, aspect="auto")
     for i in range(k):
@@ -189,7 +189,75 @@ def fig_temps():
     save(fig, "7_temps")
 
 
+def fig_grave():
+    fig, ax = plt.subplots(figsize=(7.4, 3.9))
+    bars(ax, load("grave"))
+    ax.set_xlim(0, 65)
+    ax.set_title("GRAVE avec playouts guidés : victoires contre alpha-bêta (profondeur 2)")
+    save(fig, "8_grave")
+
+
+def fig_ablation():
+    fig, ax = plt.subplots(figsize=(7.4, 3.6))
+    bars(ax, load("ablation"))
+    ax.set_title("Ce que chaque ingrédient apporte, contre alpha-bêta (profondeur 3)")
+    save(fig, "9_ablation")
+
+
+def fig_appris():
+    """À gauche : progrès par génération. À droite : autres plateaux."""
+    fig, axes = plt.subplots(1, 2, figsize=(12, 3.8))
+    rows = load("generations")
+    x = np.arange(len(rows))
+    for key, name, color, d in (("vs_heuristique", "contre l'heuristique", COLOR["UCT"], -0.18),
+                                ("vs_precedente", "contre la génération précédente", COLOR["PUCT"], 0.18)):
+        w = np.array([100 * r[key]["winrate"] for r in rows])
+        err = np.maximum(0, [w - [100 * r[key]["low"] for r in rows], [100 * r[key]["high"] for r in rows] - w])
+        axes[0].bar(x + d, w, width=0.32, color=color, label=name)
+        axes[0].errorbar(x + d, w, yerr=err, fmt="none", ecolor=INK, elinewidth=1.2, capsize=3)
+        for i in range(len(rows)):
+            axes[0].text(i + d, 4, f"{w[i]:.0f} %", ha="center", color="white", weight="bold")
+    axes[0].set_xticks(x, [f"Génération {r['generation']}" for r in rows])
+    axes[0].set_title("Politique apprise : progrès par génération")
+    rows = load("appris")
+    boards = list(dict.fromkeys((r["n"], r["walls"]) for r in rows))
+    for sims, color, d in ((100, COLOR["GRAVE"], -0.12), (1000, COLOR["UCT"], 0.12)):
+        rs = [r for r in rows if r["sims"] == sims]
+        w = np.array([100 * r["winrate"] for r in rs])
+        err = np.maximum(0, [w - [100 * r["low"] for r in rs], [100 * r["high"] for r in rs] - w])
+        axes[1].errorbar(np.arange(len(rs)) + d, w, yerr=err, fmt="o", ms=8, capsize=3, color=color,
+                         label=f"{sims:,} simulations".replace(",", " "))
+    axes[1].set_xticks(range(len(boards)), [f"{n}×{n}, {m} murs" for n, m in boards])
+    axes[1].set_xlim(-0.5, len(boards) - 0.5)
+    axes[1].set_title("Contre l'heuristique, sur d'autres plateaux")
+    for ax in axes:
+        percent_axis(ax)
+        ax.axhline(50, color=SOFT, lw=1, ls=(0, (4, 3)))
+        ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2)
+    save(fig, "10_politique_apprise")
+
+
+def fig_alphabeta():
+    rows = load("alphabeta")
+    fig, ax = plt.subplots(figsize=(7.4, 4.2))
+    names = {"PUCT": "PUCT", "PUCT appris": "UCT"}      # couleurs
+    for agent, c in names.items():
+        rs = [r for r in rows if r["agent"] == agent]
+        x = [r["ms_b"] for r in rs]
+        ax.fill_between(x, [100 * r["low"] for r in rs], [100 * r["high"] for r in rs],
+                        color=COLOR[c], alpha=0.14, lw=0)
+        ax.plot(x, [100 * r["winrate"] for r in rs], "o-", color=COLOR[c], lw=2, ms=6, mec="white", label=agent)
+    percent_axis(ax)
+    ax.set_xscale("log")
+    ax.set_xlabel("Temps par coup d'alpha-bêta (ms, échelle log)")
+    ax.axvline(np.mean([r["ms_a"] for r in rows]), color=SOFT, lw=1, ls=(0, (4, 3)))
+    ax.text(np.mean([r["ms_a"] for r in rows]) * 1.05, 6, "temps de PUCT", color=SOFT)
+    ax.set_title("Victoires de PUCT contre un alpha-bêta itératif")
+    ax.legend(frameon=False, loc="lower left")
+    save(fig, "11_alphabeta")
+
+
 if __name__ == "__main__":
     for f in (fig_playouts, fig_amaf, fig_sans_heuristique, fig_tournoi, fig_budget,
-              fig_plateaux, fig_temps):
+              fig_plateaux, fig_temps, fig_grave, fig_ablation, fig_appris, fig_alphabeta):
         f()
