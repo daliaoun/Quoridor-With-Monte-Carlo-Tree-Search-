@@ -6,6 +6,9 @@ Une IA pour Quoridor fondée sur MCTS, une interface pour jouer et observer son
 raisonnement, une comparaison de onze algorithmes Monte Carlo, et une version qui apprend en jouant
 contre elle-même.
 
+- **Rapport** : [`rapport/rapport.pdf`](rapport/rapport.pdf)
+- **Notebook des résultats, déjà exécuté** : [`notebooks/resultats.ipynb`](notebooks/resultats.ipynb)
+
 ![L'interface](resultats/interface.png)
 
 ## Installation et lancement
@@ -28,6 +31,7 @@ une minute environ, les suivants quelques secondes.
 | `python -m pytest` | vérifie les règles et les algorithmes (59 tests) |
 | `python -m experiments.run --rapide` | essai rapide des expériences |
 | `python -m experiments.run` | toutes les expériences (environ 3 h sur 2 coeurs) |
+| `python -m notebook notebooks/resultats.ipynb` | ouvre le notebook |
 | `python -m experiments.figures` | redessine les figures |
 | `python -m quoridor.apprentissage` | réapprend la politique (30 min environ sur 2 coeurs) |
 
@@ -50,6 +54,7 @@ algorithmes ce qu'ils joueraient dans la même position.
 | `quoridor/apprentissage.py`, `poids.json` | politique apprise par parties contre soi-même |
 | `quoridor/arena.py` | parties et matchs en parallèle |
 | `experiments/` | expériences et figures |
+| `rapport/`, `notebooks/` | rapport PDF et notebook des résultats |
 | `app.py`, `web/index.html` | serveur et interface |
 
 Un mur est illégal s'il enferme un joueur. Le vérifier demande un parcours en largeur par
@@ -133,8 +138,8 @@ longtemps, ils gagnent encore 66 % et 89 %.
 ![Effet des playouts](resultats/1_playouts.png)
 
 Avec des playouts aléatoires, UCT gagne moins de 1 % des parties contre alpha-bêta (profondeur 2).
-Avec 90 % de coups guidés, il en gagne 35 %. Dans un playout aléatoire les pions errent (136 coups en
-moyenne depuis la position de départ), donc le résultat dit peu de chose sur la position.
+Avec 90 % de coups guidés, il en gagne 35 %. Dans un playout aléatoire les pions errent (près de
+130 coups en moyenne depuis la position de départ), donc le résultat dit peu de chose sur la position.
 
 ### 5. Pourquoi GRAVE échoue avec des playouts guidés
 
@@ -161,6 +166,10 @@ excellent tout de suite. Nous l'avons testée :
 - Ajouter un terme d'exploration, que GRAVE n'a pas : 20 %. Quand l'AMAF se trompe, plus rien
   n'oblige l'algorithme à vérifier les autres coups.
 - Les deux ensemble : 46 %, au-dessus d'UCT (32 %). Il faut corriger les deux défauts à la fois.
+- Directement contre UCT, avec des playouts guidés, GRAVE d'origine gagne 20 % et GRAVE réparé 62 %. À
+  temps égal (30 ms par coup), le duel est trop serré pour conclure (46 %).
+- Avec des playouts aléatoires, la même réparation fait chuter GRAVE de 71 % à 21 %. Le bon usage de
+  l'AMAF dépend donc de la politique de playout.
 - Changer `ref` ou le biais n'aide pas : ce n'est pas un mauvais réglage.
 
 ### 6. Budget de simulations
