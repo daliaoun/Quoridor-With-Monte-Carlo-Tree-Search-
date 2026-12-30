@@ -3,3 +3,6 @@ numba
 flask
 matplotlib
 pytest
+pandas
+jinja2
+notebook
