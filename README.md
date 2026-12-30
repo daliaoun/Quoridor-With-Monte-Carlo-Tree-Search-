@@ -3,7 +3,8 @@
 Projet du cours de Monte Carlo Search. Skander Trigui et Mohamed Ali Aoun.
 
 Une IA pour Quoridor fondée sur MCTS, une interface pour jouer et observer son
-raisonnement, et une comparaison de dix algorithmes Monte Carlo.
+raisonnement, une comparaison de onze algorithmes Monte Carlo, et une version qui apprend en jouant
+contre elle-même.
 
 ![L'interface](resultats/interface.png)
 
@@ -24,10 +25,11 @@ une minute environ, les suivants quelques secondes.
 | Commande | Effet |
 |---|---|
 | `python app.py` | lance l'interface |
-| `python -m pytest` | vérifie les règles et les algorithmes (51 tests) |
+| `python -m pytest` | vérifie les règles et les algorithmes (59 tests) |
 | `python -m experiments.run --rapide` | essai rapide des expériences |
-| `python -m experiments.run` | toutes les expériences (environ 2 h sur 2 coeurs) |
+| `python -m experiments.run` | toutes les expériences (environ 3 h sur 2 coeurs) |
 | `python -m experiments.figures` | redessine les figures |
+| `python -m quoridor.apprentissage` | réapprend la politique (30 min environ sur 2 coeurs) |
 
 ## Les trois modes de l'interface
 
@@ -45,6 +47,7 @@ algorithmes ce qu'ils joueraient dans la même position.
 |---|---|
 | `quoridor/engine.py` | règles, plus courts chemins, playouts (compilés avec numba) |
 | `quoridor/mcts.py` | les algorithmes |
+| `quoridor/apprentissage.py`, `poids.json` | politique apprise par parties contre soi-même |
 | `quoridor/arena.py` | parties et matchs en parallèle |
 | `experiments/` | expériences et figures |
 | `app.py`, `web/index.html` | serveur et interface |
@@ -63,7 +66,8 @@ comparent le résultat à une version naïve des règles, écrite séparément.
 | UCT | UCB dans tout l'arbre, avec table de transposition |
 | RAVE | mélange la moyenne du coup et sa statistique AMAF |
 | GRAVE | RAVE avec les AMAF d'un ancêtre assez visité |
-| PUCT | exploration guidée par une politique a priori |
+| PUCT | exploration guidée par une politique a priori (heuristique de distance) |
+| PUCT appris | PUCT dont la politique a priori est apprise |
 | Sequential Halving | élimine la moitié des coups à chaque tour, UCT en dessous |
 | SHUSS | Sequential Halving dont les éliminations utilisent aussi l'AMAF |
 | PPA | UCT dont la politique de playout est apprise pendant la recherche |
@@ -71,99 +75,139 @@ comparent le résultat à une version naïve des règles, écrite séparément.
 
 Trois adversaires sans Monte Carlo servent de repères : aléatoire, glouton et alpha-bêta.
 
-Deux apports propres à Quoridor :
+Trois idées propres à ce projet :
 
 - **Playout guidé** : avec probabilité p, le pion avance sur son plus court chemin, sinon le
   coup est aléatoire.
-- **Politique a priori de PUCT** : softmax de (distance de l'adversaire - ma distance) après le
-  coup. Il n'y a pas de réseau de neurones.
+- **A priori heuristique** : softmax de (distance de l'adversaire - ma distance) après le coup.
+- **A priori appris** : PUCT joue contre lui-même, puis un modèle linéaire apprend à prédire la
+  répartition des visites à partir de 14 caractéristiques simples d'un coup (pas gagnés, pas
+  ajoutés à l'adversaire, distance du mur au pion, murs restants, etc.). C'est l'idée d'AlphaZero,
+  sans réseau de neurones. Il n'y a aucune donnée extérieure : l'IA génère ses propres parties.
 
 ## Résultats
 
 Sauf mention contraire : plateau 7 × 7, 4 murs, 1 000 simulations par coup, 90 % de coups guidés.
-Chaque match compte 100 ou 200 parties. Deux coups sont tirés au hasard au début, et chaque
-ouverture est jouée deux fois en échangeant les places. Les intervalles sont à 95 %.
+Chaque match compte de 100 à 300 parties. Deux coups sont tirés au hasard au début, et chaque
+ouverture est jouée deux fois en échangeant les places. Les intervalles sont à 95 % : avec 100
+parties la marge atteint 10 points, donc un petit écart ne prouve rien.
 
-### 1. Le playout aléatoire ne marche pas à Quoridor
-
-![Effet des playouts](resultats/1_playouts.png)
-
-Avec des playouts aléatoires, UCT gagne 1 % des parties contre alpha-bêta (profondeur 2). Avec
-90 % de coups guidés, il en gagne 35 %. Dans un playout aléatoire les pions errent (136 coups en
-moyenne depuis la position de départ), donc le résultat dit peu de chose sur la position.
-
-### 2. Guider les playouts détruit l'information AMAF
-
-![AMAF](resultats/2_amaf.png)
-
-C'est le résultat le plus inattendu. Sans connaissance du jeu, GRAVE bat UCT (71 %, figure
-suivante). Avec des playouts guidés, il devient le plus faible du tournoi avec RAVE.
-
-L'AMAF suppose qu'un coup vaut à peu près la même chose maintenant ou plus tard. On l'a mesuré :
-la corrélation entre l'AMAF d'un coup et sa vraie valeur (estimée par 1 000 playouts) passe de
-0,71 avec des playouts aléatoires à -0,19 avec 90 % de coups guidés.
-
-Notre interprétation : dans un playout guidé, les pions font la course. Un mur posé plus tard, au
-hasard, fait perdre un tour, donc son AMAF est mauvaise même si ce mur est excellent tout de suite.
-Changer le biais de RAVE ne suffit pas à corriger le problème (`resultats/reglages.json`).
-
-### 3. Sans heuristique, PPAF et GRAVE sont les meilleurs
-
-![Sans heuristique](resultats/3_sans_heuristique.png)
-
-À simulations égales, PPAF gagne 77 % contre UCT. PPA seul n'apporte rien ici (51 %) : le code
-« aller sur la case e4 » ne dit pas si ce coup rapproche du but. La caractéristique ajoutée par
-PPAF le dit. En contrepartie, une simulation de PPAF coûte environ trois fois plus cher.
-
-### 4. PUCT domine le tournoi
+### 1. La politique apprise est la plus forte
 
 ![Tournoi](resultats/4_tournoi.png)
 
-PUCT gagne 95 % de ses parties en moyenne, et 80 % contre alpha-bêta (profondeur 3). Il y a environ
-75 coups possibles par tour. UCT doit les essayer tous au moins une fois dans chaque noeud, alors
-que PUCT se concentre tout de suite sur les coups utiles. Aucun autre algorithme Monte Carlo ne
-dépasse nettement le joueur glouton.
+PUCT appris gagne 97 % de ses parties en moyenne, PUCT 88 %. Il y a environ 75 coups possibles par
+tour : UCT doit les essayer tous au moins une fois dans chaque noeud, alors que PUCT se concentre
+tout de suite sur les coups utiles. Avec des playouts guidés, aucun algorithme sans a priori ne fait
+nettement mieux que le joueur glouton.
 
-### 5. Budget de simulations
+![Politique apprise](resultats/10_politique_apprise.png)
+
+Chaque génération bat la précédente (71 %, 65 %, 65 %). La troisième bat l'heuristique dans 85 % des
+parties, pour le même temps de calcul. Apprise uniquement en 7 × 7 avec 4 murs, elle reste meilleure
+que l'heuristique en 5 × 5 (72 %) et en 9 × 9 (73 %), car ses caractéristiques ne dépendent pas de la
+taille du plateau.
+
+### 2. D'où vient la force de PUCT ?
+
+![Ablation](resultats/9_ablation.png)
+
+- L'heuristique seule, sans recherche, obtient 25 % contre alpha-bêta (profondeur 3). Avec la
+  recherche, 80 %. La recherche apporte donc beaucoup.
+- Sans a priori, PUCT retombe à 31 %. L'a priori est indispensable.
+- Remplacer les playouts par une simple évaluation de distance ne change rien de mesurable (82 %).
+  Avec un bon a priori, c'est l'arbre qui fait le travail, pas les playouts.
+- Garder l'arbre d'un coup à l'autre donne 84 % : l'écart est dans la marge d'erreur.
+- L'a priori appris, sans aucune recherche, atteint déjà 76 %, et 95 % avec la recherche.
+
+### 3. Contre un alpha-bêta plus fort
+
+![Alpha-bêta](resultats/11_alphabeta.png)
+
+Alpha-bêta en approfondissement itératif reçoit de plus en plus de temps. À temps comparable (37 ms
+par coup), PUCT gagne 74 % et PUCT appris 93 %. Quand alpha-bêta réfléchit environ trois fois plus
+longtemps, ils gagnent encore 66 % et 89 %.
+
+### 4. Le playout aléatoire ne marche pas à Quoridor
+
+![Effet des playouts](resultats/1_playouts.png)
+
+Avec des playouts aléatoires, UCT gagne moins de 1 % des parties contre alpha-bêta (profondeur 2).
+Avec 90 % de coups guidés, il en gagne 35 %. Dans un playout aléatoire les pions errent (136 coups en
+moyenne depuis la position de départ), donc le résultat dit peu de chose sur la position.
+
+### 5. Pourquoi GRAVE échoue avec des playouts guidés
+
+![Sans heuristique](resultats/3_sans_heuristique.png)
+
+Avec des playouts aléatoires, GRAVE bat UCT (71 %), comme attendu. PPAF fait aussi bien (77 %), au
+prix de simulations environ trois fois plus lentes. PPA seul n'apporte rien ici : le code « aller sur
+la case e4 » ne dit pas si ce coup rapproche du but, la caractéristique ajoutée par PPAF le dit.
+
+Avec des playouts guidés, tout s'inverse : GRAVE finit dernier du tournoi, à égalité avec RAVE.
+
+![AMAF](resultats/2_amaf.png)
+
+L'AMAF suppose qu'un coup vaut à peu près la même chose maintenant ou plus tard. Sa corrélation avec
+la vraie valeur du coup (estimée par 1 000 playouts) passe de 0,71 avec des playouts aléatoires à
+-0,19 avec 90 % de coups guidés. Notre première hypothèse : dans un playout guidé les pions font la
+course, donc un mur posé tard fait perdre un tour et reçoit une mauvaise note, même s'il est
+excellent tout de suite. Nous l'avons testée :
+
+![GRAVE](resultats/8_grave.png)
+
+- Ne compter dans l'AMAF que les 4 premiers coups : 10 % devient 18 %. L'hypothèse n'explique donc
+  qu'une partie du problème.
+- Ajouter un terme d'exploration, que GRAVE n'a pas : 20 %. Quand l'AMAF se trompe, plus rien
+  n'oblige l'algorithme à vérifier les autres coups.
+- Les deux ensemble : 46 %, au-dessus d'UCT (32 %). Il faut corriger les deux défauts à la fois.
+- Changer `ref` ou le biais n'aide pas : ce n'est pas un mauvais réglage.
+
+### 6. Budget de simulations
 
 ![Budget](resultats/5_budget.png)
 
-PUCT avec 100 simulations (4 ms par coup) obtient 65 % contre alpha-bêta. UCT n'atteint que 47 %
-avec 10 000 simulations. Une bonne politique a priori vaut plus que 100 fois plus de calcul.
+PUCT avec 100 simulations (3 ms par coup) obtient 55 % contre alpha-bêta (profondeur 3). UCT n'atteint
+que 46 % avec 10 000 simulations. Un bon a priori vaut plus que 100 fois plus de calcul.
 
-### 6. Taille du plateau et nombre de murs
+### 7. Taille du plateau et nombre de murs
 
 ![Plateaux](resultats/6_plateaux.png)
 
+Ces mesures utilisent PUCT avec l'heuristique.
+
 - Ajouter des murs allonge les parties : de 18 coups (2 murs) à 51 coups (8 murs) en 7 × 7.
-- L'avance de PUCT sur UCT grandit avec le plateau : 79 à 88 % en 5 × 5, 98 à 100 % en 9 × 9.
+- L'avance de PUCT sur UCT est plus nette sur grand plateau : 79 à 88 % en 5 × 5, 98 à 100 % en 9 × 9.
 - Sans mur, le jeu est une course dont l'issue dépend seulement de l'ouverture : 50 % partout.
-- En 9 × 9 avec 10 murs, PUCT ne garde que 70 % contre alpha-bêta : 1 000 simulations deviennent
-  peu pour 131 coups possibles.
+- Plus il y a de murs, plus l'avantage sur alpha-bêta diminue : 88 % avec 2 murs, 65 % avec 8 murs en
+  7 × 7, et 61 % en 9 × 9 avec 10 murs.
 
 Le choix 7 × 7 avec 4 murs est un bon compromis : le jeu garde ses mécanismes et une partie dure
 environ 29 coups.
 
-### 7. À temps égal
+### 8. À temps égal
 
 ![Temps](resultats/7_temps.png)
 
-Avec 50 ms par coup, le classement reste le même : PUCT 100 %, UCT 40 %, GRAVE 8 %. PPAF perd son
-avantage car il fait moins de simulations.
+Avec 50 ms par coup, contre alpha-bêta (profondeur 2) : PUCT appris 98 %, PUCT 90 %, UCT 31 %,
+GRAVE 6 %. Sans heuristique, aucun algorithme ne dépasse 1 %, même PPAF.
 
 ## Limites
 
-- PUCT, le glouton et alpha-bêta partagent la même heuristique de distance. Une partie de la force
-  de PUCT vient de cette heuristique, pas seulement de la recherche.
-- Les constantes de PUCT, d'UCT et le biais de GRAVE ont été réglés sur 7 × 7 avec 4 murs, contre
-  alpha-bêta profondeur 2. Celles de SHUSS, de PPA et le paramètre `ref` de GRAVE n'ont pas été
-  optimisés : ces algorithmes pourraient faire un peu mieux.
+- PUCT, le glouton et alpha-bêta partagent la même heuristique de distance. La politique apprise
+  part de cette heuristique : elle l'améliore, elle ne part pas de zéro.
+- Les adversaires sont nos propres programmes. Nous n'avons mesuré l'IA ni contre des joueurs
+  confirmés ni contre d'autres programmes de Quoridor.
+- PUCT, UCT et le biais de GRAVE ont été réglés sur 7 × 7 avec 4 murs, contre alpha-bêta
+  profondeur 2. SHUSS et PPA n'ont pas été optimisés et pourraient faire un peu mieux.
+- La correction de GRAVE (4 coups, c = 0,2) a été trouvée par quelques essais, puis confirmée sur
+  300 nouvelles parties.
 - Sequential Halving et SHUSS arrondissent le budget de chaque tour vers le bas et utilisent un peu
   moins de simulations que les autres (885 sur 1 000 à la position de départ).
-- L'IA repart d'un arbre vide à chaque coup.
+- L'interface repart d'un arbre vide à chaque coup : le serveur ne garde pas de partie en mémoire.
 
-Suites possibles : réutiliser l'arbre d'un coup à l'autre, ou remplacer l'heuristique par un réseau
-de neurones entraîné en jouant contre lui-même.
+Suite possible : remplacer le modèle linéaire par un réseau de neurones, et apprendre aussi
+l'évaluation des positions.
 
 ## Références
 
