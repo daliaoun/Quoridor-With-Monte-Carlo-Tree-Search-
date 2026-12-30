@@ -183,6 +183,21 @@ def grave(pool):
     return rows
 
 
+def grave_duel(pool):
+    """GRAVE réparé (4 premiers coups, exploration 0,2) directement contre UCT."""
+    rows = []
+    fix = {"horizon": 4, "c": 0.2}
+    for label, kw, extra in (
+            ("GRAVE d'origine, 1 000 simulations", {"sims": SIMS, "p_path": P}, {}),
+            ("GRAVE réparé, 1 000 simulations", {"sims": SIMS, "p_path": P}, fix),
+            ("GRAVE réparé, 30 ms par coup", {"seconds": 0.03, "p_path": P}, fix),
+            ("GRAVE réparé, playouts aléatoires", {"sims": SIMS}, fix)):
+        r = match((GRAVE, {**kw, **extra}), (UCT, kw), games(300), seed0=15_000, pool=pool)
+        show(label, r)
+        rows.append({"agent": label, **r})
+    return rows
+
+
 def ablation(pool):
     """Ce que chaque ingrédient apporte à PUCT, contre alpha-bêta profondeur 3."""
     rows = []
@@ -256,7 +271,7 @@ def temps(pool):
     return rows
 
 
-ALL = {f.__name__: f for f in (reglages, playouts, sans_heuristique, amaf, grave, tournoi,
+ALL = {f.__name__: f for f in (reglages, playouts, sans_heuristique, amaf, grave, grave_duel, tournoi,
                                budget, plateaux, ablation, generations, appris,
                                alphabeta, temps)}
 
