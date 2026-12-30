@@ -225,4 +225,3 @@ l'évaluation des positions.
 - N. Fabiano et T. Cazenave, *Sequential Halving Using Scores*, Advances in Computer Games, 2021.
 - S. Gelly et D. Silver, *Monte-Carlo tree search and rapid action value estimation in computer Go*,
   Artificial Intelligence, 2011.
-- Page du cours : https://www.tristancazenave.com/MonteCarloSearch.html
